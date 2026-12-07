@@ -27,8 +27,8 @@ AI에게 말로 부탁하면 **한글(HWPX) 계획(안) 파일**을 만들어 �
 
 1. 저장소를 받고 그 폴더로 들어갑니다(ZIP으로 받았으면 압축 푼 폴더에서 PowerShell이나 터미널을 엽니다).
    ```powershell
-   git clone <이 저장소 주소> hwpx-plan-mcp
-   cd hwpx-plan-mcp
+   git clone https://github.com/raphysicst-create/hwpx_gemini.git hwpx_gemini
+   cd hwpx_gemini
    ```
    macOS·리눅스: 같은 두 줄을 터미널에서 칩니다.
 2. 이 폴더 전용 파이썬 환경을 만들고 필요한 것(lxml 하나)을 설치합니다.

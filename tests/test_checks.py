@@ -3,7 +3,7 @@
 - 원작 대조: 무작위 줄(검사 규칙에 걸리는 조각을 섞음)과 예시 문서 글에서 checks.scan_text·lint_text의 결과가
   원작 content_guard.scan_text·gonmun_lint.lint_text와 한 개도 다르지 않다.
 - 검수 반례(R1 자르기, R2 창 경계): 긴 문단 끝·2,000자 넘는 자리표시·경계에 걸친 문체 오류를 원작처럼 찾는다.
-- 시간: 입력 상한(50만 자) 한 줄 최악 꼴에서 낱말·자리표시·문체 검사가 각각 MAX_SECONDS 안에 끝난다.
+- 시간: 입력 상한(50만 자) 한 줄 최악 꼴에서 낱말·자리표시·문체 검사가 각각 MAX_SECONDS(이 프로세스의 CPU 시간) 안에 끝난다.
 - page_guard: 표 밖 문단을 예산보다 길게 고치면 FAIL(원작 되살림).
 사용: python tests/test_checks.py
 """
@@ -64,10 +64,10 @@ slow = []
 worst = 0.0
 for atom in ["{{", "<<", "{{x", "<<x", "1", "1 ", "12천", "1 천 ", ". ", "○", "~", "AB", "a:", "x"]:
     ct = checks.text_for_check((atom * (N // len(atom) + 1))[:N])
-    t0 = time.perf_counter()
+    t0 = time.process_time()        # 이 프로세스의 CPU 시간: 다른 프로그램이 CPU를 쓰고 있어도 흔들리지 않는다
     checks.content_report({"forbid": [WORD], "require": [WORD]}, ct, None)
     checks.lint_report(ct)
-    took = time.perf_counter() - t0
+    took = time.process_time() - t0
     worst = max(worst, took)
     if took > MAX_SECONDS:
         slow.append((atom, round(took, 2)))

@@ -166,4 +166,15 @@ refused("check: max_unchanged_ratio without reference refused", {**src, "max_unc
         "check_hwpx")
 refused("check: too many forbid words refused", {**src, "forbid": ["가나"] * 51}, "50", "check_hwpx")
 
+# 치환 늘어남 계산은 표 칸 글을 한 번만 센다(앞 임무 재검수 지적). 600곳 × (102-2)자 × 2 = 120,000 ≤ 200,000 → 받음.
+err, two = call(port, "compose_hwpx", {"title": "치환 시험", "return_base64": True,
+                                       "blocks": [{"type": "table", "rows": [["QZ" * 300, "QZ" * 300]]}]})
+check("compose 2-cell table for growth test", not err, str(two)[:200])
+table_src = {"hwpx_base64": two.get("hwpx_base64", "")}
+err, res = call(port, "edit_hwpx", {**table_src, "replacements": {"QZ": "VX" * 51}, "allow_over_budget": True})
+check("edit: table text counted once, 120,000-char growth accepted",
+      not err and res["edit"]["text_replacements"] > 0 and res["validate"]["status"] == "PASS", str(res)[:300])
+refused("edit: growth over limit still refused (600 × 178 × 2 = 213,600)",
+        {**table_src, "replacements": {"QZ": "VX" * 90}, "allow_over_budget": True}, "너무 커집니다", "edit_hwpx")
+
 finish()

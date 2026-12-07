@@ -26,7 +26,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 from mcp_server import auth, download_link, file_tools, tools, xml_safety
 from mcp_server.tool_schemas import SERVER_INSTRUCTIONS, TOOLS
 
-SERVER_NAME = "hwpx-plan-mcp"
+SERVER_NAME = "hwpx_gemini"
 SERVER_VERSION = "0.1.0"
 MAX_BODY_BYTES = 9 * 1024 * 1024    # base64 파일 두 개(각 3MB → 약 4MB)와 글. Vercel 함수 요청 한도(4.5MB)는 README에 적는다
 SUPPORTED_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
@@ -139,7 +139,7 @@ def base_url(host: str | None) -> str | None:
 
 
 class McpHandler(BaseHTTPRequestHandler):
-    server_version = "hwpx-plan-mcp"
+    server_version = SERVER_NAME
     sys_version = ""
     timeout = SOCKET_TIMEOUT          # 본문을 보내다 멈춘 연결을 오래 붙잡지 않는다(로컬 실행)
 

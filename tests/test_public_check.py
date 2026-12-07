@@ -16,6 +16,12 @@ hits = public_check.scan_text("x:1", f"style = '{banned}'", "x.py", [])
 check("banned word found", len(hits) == 1 and banned in hits[0], str(hits))
 hits = public_check.scan_text("x:1", "made by SOMEONE-private-ID", "x.py", personal)
 check("local identifier found, not printed", len(hits) == 1 and personal[0].lower() not in hits[0].lower(), str(hits))
+with_allow = personal + [public_check.LOCAL_ALLOW_PREFIX + "https://code.example/someone-private-id/repo"]
+check("identifier inside the exact allowed string passes",
+      not public_check.scan_text("x:1", "git clone https://code.example/someone-private-id/repo.git", "x.py", with_allow))
+check("same identifier elsewhere still caught",
+      len(public_check.scan_text("x:1", "by someone-private-id, https://code.example/someone-private-id/other", "x.py",
+                                 with_allow)) == 1)
 token = "vercel_blob_rw_" + "AbCdEf123456789"
 check("secret pattern found", public_check.scan_text("x:1", f"TOKEN={token}", "x.py", []))
 check("email found", public_check.scan_text("x:1", "mail me: " + "kim" + "@" + "mail.co.kr", "x.py", []))

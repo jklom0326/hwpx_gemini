@@ -20,7 +20,7 @@
 | `get_slots` · `include_empty_cells` | `slots_hwpx` · `include_empty_cells` | |
 | `edit_hwpx` · `hwpx_base64` | `edit_hwpx` · `hwpx_base64` (또는 `hwpx_link` · `hwpx_path`) | |
 | `edit_hwpx` · `slot_values` | `edit_hwpx` · `slot_values` | 키 꼴 같음(`p:<번호>`, `cell:<표>:<줄>:<칸>`) |
-| `edit_hwpx` · `replacements` | `edit_hwpx` · `replacements` | 막는 조건 같음(옛 글 2자 이상, 새 글 안에 옛 글 없음, 늘어나는 양 상한) |
+| `edit_hwpx` · `replacements` | `edit_hwpx` · `replacements` | 막는 조건 같음(옛 글 2자 이상, 새 글 안에 옛 글 없음, 늘어나는 양 상한). 늘어나는 양은 첫 판처럼 hp:t 글을 한 번씩 세어 잰다(표 칸 글 포함, 시험 `tests/test_inputs.py`) |
 | `edit_hwpx` · `allow_over_budget` | `edit_hwpx` · `allow_over_budget` | 넘친 자리는 `notes`로 알린다 |
 | `check_hwpx` · `hwpx_base64` | `check_hwpx` · `hwpx_base64` (또는 `hwpx_link` · `hwpx_path`) | |
 | `check_hwpx` · `reference_base64` | `check_hwpx` · `reference_base64` (또는 `reference_link` · `reference_path`) | page_guard 비교 |
@@ -52,7 +52,7 @@
 | `content_guard.py` 금지·필수 낱말(`forbid`·`require`) | `check_hwpx` · `forbid` · `require` | 스크립트 원작 그대로 |
 | `content_guard.py` 자리표시 찾기(○○, `{{…}}`, TODO 등) | `check_hwpx` · `check_placeholders`(기본 참) | `{{…}}`·`<<…>>` 두 규칙만 같은 답을 내는 선형 방법으로 돌린다(아래 3절) |
 | `content_guard.py --max-unchanged-ratio`(원본과 같은 줄 비율) | `check_hwpx` · `max_unchanged_ratio` + `reference_*` | |
-| `content_guard.py` 정규식(`forbid_regex`·`require_regex`) | 빠짐 | 남이 보낸 정규식을 서버에서 돌리면 한 요청으로 서버를 오래 붙잡을 수 있다(정규식 폭주). 낱말 목록으로 대신한다 |
+| `content_guard.py` 정규식(`forbid_regex`·`require_regex`, 규칙 파일의 `placeholder_regex`) | 빠짐(자리표시는 원작 기본 꼴만 `check_placeholders`로) | 남이 보낸 정규식을 서버에서 돌리면 한 요청으로 서버를 오래 붙잡을 수 있다(정규식 폭주). 낱말 목록으로 대신한다 |
 | `gonmun_lint.py` 문서 문체 검사 | `check_hwpx` · `gonmun_lint` | 스크립트의 규칙 원작 그대로. 글은 `text_extract`로 뽑아 넣는다(원작의 정규식 글 뽑기 대신). 규칙 하나(`MONEY_CHEONWON`)만 같은 일치를 내는 선형 정규식으로 돌린다(아래 3절) |
 | `build_hwpx.py`(바탕 서식 + 본문으로 묶기) | `compose_hwpx` 안에서 | 바탕 서식은 `base` 하나 |
 | `create_document.py`, `templates/` 다른 서식(보고서·회의록·제안서 등) | 빠짐 | 새로 만들기는 계획(안) 한 종류만 둔다(정한 범위) |

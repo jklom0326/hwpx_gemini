@@ -6,6 +6,8 @@
   - 금지 낱말(BANNED_WORDS, 대소문자 무시), 비밀 꼴(SECRET_PATTERNS), 이메일 꼴(EMAIL_RE, ALLOWED_EMAIL_DOMAINS 제외).
   - --local <파일>: 글자로 저장소에 넣으면 안 되는 개인 식별자(이름·이메일·운영 주소 등)를 한 줄에 하나씩 적은 로컬 파일.
     그 파일은 .gitignore에 있어 올라가지 않는다. 이 스크립트에는 개인 식별자를 적지 않는다.
+    그 파일에서 '허용:'으로 시작하는 줄은 식별자가 아니라 공개해도 되는 정확한 글(예: 공개 저장소 주소)이다.
+    그 글 안에 든 식별자만 봐주고, 같은 식별자가 다른 곳에 있으면 그대로 잡는다.
 
 사용(저장소 폴더에서)
   python tools/public_check.py --local .public_check_local.txt
@@ -50,6 +52,7 @@ ALLOWED = {
 # 금지 낱말 검사 전에 지우는 이름: 원작 스크립트 이름이자 check_hwpx 선택지 이름 'gonmun_lint' 하나뿐이다.
 # 이 이름 밖에서 쓴 'gonmun'(예: 바탕 서식 이름)은 그대로 잡는다.
 ALLOWED_TOKENS = ("gonmun_lint",)
+LOCAL_ALLOW_PREFIX = "허용:"            # 로컬 목록 파일에서 '공개해도 되는 정확한 글'을 적는 줄의 머리(위 설명)
 ALLOWED_AUTHOR = "hwpx-mcp-public"      # 커밋 작성자로 허용하는 이름(이메일은 비개인 주소여야 한다)
 BINARY_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".hwpx", ".zip", ".pdf", ".ico")
 MAX_FILE_BYTES = 5 * 1024 * 1024
@@ -92,8 +95,13 @@ def scan_text(where: str, text: str, path: str, personal: list[str]) -> list[str
     for word in BANNED_WORDS:
         if word in masked and not allowed(path, word):
             found.append(f"{where}: 금지 낱말 '{word}'")
-    for i, word in enumerate(personal, start=1):
-        if word.lower() in lowered and not allowed(path, "*"):
+    identifiers = [w for w in personal if not w.startswith(LOCAL_ALLOW_PREFIX)]
+    personal_masked = lowered
+    for w in personal:
+        if w.startswith(LOCAL_ALLOW_PREFIX) and w[len(LOCAL_ALLOW_PREFIX):].strip():
+            personal_masked = personal_masked.replace(w[len(LOCAL_ALLOW_PREFIX):].strip().lower(), "")
+    for i, word in enumerate(identifiers, start=1):
+        if word.lower() in personal_masked and not allowed(path, "*"):
             found.append(f"{where}: 로컬 목록 {i}번째 식별자")
     for label, pattern in SECRET_PATTERNS.items():
         if re.search(pattern, text) and not allowed(path, label):
@@ -154,7 +162,8 @@ def main() -> int:
     problems += scan_history(personal)
     for p in problems:
         print(p)
-    print(f"검사한 파일 {count}개, 로컬 식별자 {len(personal)}개, 걸린 곳 {len(problems)}건")
+    allows = sum(1 for w in personal if w.startswith(LOCAL_ALLOW_PREFIX))
+    print(f"검사한 파일 {count}개, 로컬 식별자 {len(personal) - allows}개(허용 글 {allows}개), 걸린 곳 {len(problems)}건")
     return 1 if problems else 0
 
 

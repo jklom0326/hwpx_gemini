@@ -13,7 +13,7 @@ from plan_samples import SCIENCE_FAIR  # noqa: E402
 port = start_server()
 
 status, reply = rpc(port, "initialize", {"protocolVersion": "2025-06-18"})
-check("initialize", status == 200 and reply["result"]["serverInfo"]["name"] == "hwpx-plan-mcp", str(reply))
+check("initialize", status == 200 and reply["result"]["serverInfo"]["name"] == "hwpx_gemini", str(reply))
 status, reply = rpc(port, "tools/list")
 names = [t["name"] for t in reply["result"]["tools"]]
 check("tools/list: the five tools", names == ["compose_hwpx", "read_hwpx", "slots_hwpx", "edit_hwpx", "check_hwpx"],

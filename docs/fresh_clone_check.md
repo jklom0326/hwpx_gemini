@@ -17,7 +17,7 @@ README "로컬 실행" 절의 명령을 빈 폴더·빈 파이썬 환경에서 �
 5단계 출력(MCP HTTP 요청: initialize → tools/call compose_hwpx → 내려받기 링크 GET → validate):
 
 ```
-1. 연결: hwpx-plan-mcp
+1. 연결: <서버 이름>   (그때 서버 이름. 공개 때 저장소 이름 hwpx_gemini로 바꿈)
 2. 만들었습니다. 채울 곳: [장소]
 3. 내려받음: …\fresh\한빛중 과학 탐구 발표대회 운영 계획(안).hwpx (10,775바이트)
 4. validate PASS

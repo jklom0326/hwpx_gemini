@@ -50,6 +50,7 @@ MAX_SLOTS_OUT = 3000
 HANGUL_RUN_LIMIT = 24                 # 원작 edit_hwpx 기본값: 띄어쓰기 없이 붙은 한글 글자 수 상한
 SLOT_KEY_RE = re.compile(r"^(p:\d{1,6}|cell:\d{1,4}:\d{1,4}:\d{1,4}(:0)?)$")
 FORMATS = ("plain", "markdown", "structure")
+SECTION_NAME_RE = re.compile(r"Contents/section\d+\.xml")
 
 
 class Source(NamedTuple):
@@ -122,11 +123,20 @@ def load_source(wd: Workdir, args: dict[str, Any], prefix: str) -> Source:
 
 # ---------------------------------------------------------------- 고치기·다시 만들기
 
+def _all_t_text(path: Path) -> str:
+    """모든 구역의 hp:t 글을 한 번씩 이은 글(첫 MCP 판의 늘어남 계산과 같은 글, 정규식 대신 lxml).
+    text_extract.extract_plain(include_tables=True)는 표를 품은 문단 글과 칸 글을 따로 내 표 글이 두 번 들어간다."""
+    hp_t = f"{{{hwpx_slots.NS['hp']}}}t"
+    with zipfile.ZipFile(path) as zf:
+        names = sorted(n for n in zf.namelist() if SECTION_NAME_RE.fullmatch(n))
+        return "".join("".join(t.itertext()) for n in names for t in etree.fromstring(zf.read(n)).iter(hp_t))
+
+
 def _check_replacement_growth(source: Path, replacements: dict[str, str]) -> None:
     """치환이 문서를 불리지 못하게 한다(원작 replace_text는 같은 치환을 두 번 적용한다)."""
     if not replacements:
         return
-    doc_text = "".join(_call_script(text_extract.extract_plain, source, include_tables=True).split("\n"))
+    doc_text = _call_script(_all_t_text, source)
     growth = 0
     for old, new in replacements.items():
         if len("".join(old.split())) < 2:
