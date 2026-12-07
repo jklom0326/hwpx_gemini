@@ -6,7 +6,7 @@
   edit_hwpx   양식 그대로 고치기(edit_hwpx 슬롯·치환 → fix_namespaces → finalize 줄 배치 캐시 제거)
               → validate·줄 배치 경고·page_guard(원본과 문단·표·글자 예산 비교)
   check_hwpx  검사(validate·줄 배치, 기준 파일이 있으면 page_guard, content_guard 금지·필수 낱말·자리표시,
-              골라 쓰는 문서 문체 검사 gonmun_lint)
+              골라 쓰는 문서 문체 검사 gonmun_lint). 검사 보고는 checks.py
 파일 넣는 길은 inputs.py(base64·이 서버 링크·로컬 폴더 경로). 저장은 하지 않는다.
 
 링크 속 '만드는 법'(claims)
@@ -30,18 +30,15 @@ from typing import Any, NamedTuple
 from lxml import etree
 
 from mcp_server import download_link, inputs, tools
+from mcp_server.checks import check_text, content_report, lint_report, page_guard_report, validate_report
 from mcp_server.tools import ToolError, Workdir, _call_script
 
 import analyze_template  # noqa: E402  (tools가 scripts/를 sys.path에 넣는다)
-import content_guard  # noqa: E402
 import edit_hwpx  # noqa: E402
 import finalize_hwpx  # noqa: E402
 import fix_namespaces  # noqa: E402
-import gonmun_lint  # noqa: E402  원작의 문서 문체 검사. check_hwpx의 골라 쓰는 항목으로만 부른다.
 import hwpx_slots  # noqa: E402
-import page_guard  # noqa: E402
 import text_extract  # noqa: E402
-import validate as validate_mod  # noqa: E402
 
 MAX_SLOT_VALUES = 500
 MAX_TEXT_VALUE_CHARS = 5000
@@ -50,11 +47,6 @@ MAX_REPLACEMENT_GROWTH = 200_000      # 치환으로 늘어날 글자 수 추정
 MAX_EDIT_CHAIN = 20                   # 링크 하나에 담는 고치기 횟수
 MAX_TEXT_OUT_CHARS = 300_000          # read_hwpx가 돌려줄 글 상한
 MAX_SLOTS_OUT = 3000
-MAX_CHECK_TEXT_CHARS = 200_000        # 낱말·문체 검사에 넣는 글 상한
-MAX_CHECK_LINE_CHARS = 2000
-MAX_FINDINGS = 100
-MAX_WORDS = 50                        # forbid·require 낱말 수
-MAX_WORD_CHARS = 200
 HANGUL_RUN_LIMIT = 24                 # 원작 edit_hwpx 기본값: 띄어쓰기 없이 붙은 한글 글자 수 상한
 SLOT_KEY_RE = re.compile(r"^(p:\d{1,6}|cell:\d{1,4}:\d{1,4}:\d{1,4}(:0)?)$")
 FORMATS = ("plain", "markdown", "structure")
@@ -84,17 +76,6 @@ def _str_map(values: Any, label: str) -> dict[str, str]:
     if len(values) > MAX_SLOT_VALUES:
         raise ToolError(f"{label}: 항목이 너무 많습니다({len(values)} > {MAX_SLOT_VALUES}).")
     return {_text(k, f"{label} 키", 200): _text(v, f"{label}[{k}]") for k, v in values.items()}
-
-
-def _words(values: Any, label: str) -> list[str]:
-    if values is None:
-        return []
-    if not isinstance(values, list) or len(values) > MAX_WORDS:
-        raise ToolError(f"{label}: 낱말 {MAX_WORDS}개 이하의 목록이어야 합니다.")
-    words = [_text(v, label, MAX_WORD_CHARS) for v in values]
-    if any(not w.strip() for w in words):
-        raise ToolError(f"{label}: 빈 낱말은 넣을 수 없습니다.")
-    return words
 
 
 def edit_request(raw: dict[str, Any]) -> dict[str, Any]:
@@ -222,68 +203,6 @@ def render_download(claims: dict[str, Any]) -> tuple[str, bytes]:
         return name, out.read_bytes()
 
 
-# ---------------------------------------------------------------- 검사
-
-def validate_report(path: Path) -> dict[str, Any]:
-    errors = _call_script(validate_mod.validate, str(path))
-    warnings = _call_script(finalize_hwpx.find_layout_warnings, path) if not errors else []
-    return {"status": "PASS" if not errors else "FAIL", "errors": errors[:50],
-            "layout_warnings": warnings[:30], "layout_warning_count": len(warnings)}
-
-
-def page_guard_report(reference: Path, output: Path) -> dict[str, Any]:
-    """원작 README의 양식 편집 조합(--skip-text-drift --no-strict-paragraph-budget)과 같은 비교."""
-    ref = _call_script(page_guard.collect_metrics, reference)
-    out = _call_script(page_guard.collect_metrics, output)
-    errors: list[str] = []
-    for label, attr in (("문단 수", "paragraph_count"), ("pageBreak 수", "page_break_count"),
-                        ("columnBreak 수", "column_break_count"), ("표 수", "table_count")):
-        if getattr(ref, attr) != getattr(out, attr):
-            errors.append(f"{label} 불일치: ref={getattr(ref, attr)}, out={getattr(out, attr)}")
-    if ref.table_shapes != out.table_shapes:
-        errors.append("표 구조(rowCnt/colCnt/width/height/pageBreak) 불일치")
-    errors.extend(_call_script(
-        page_guard.compare_text_budget_profile,
-        _call_script(page_guard.collect_text_budget_profile, reference),
-        _call_script(page_guard.collect_text_budget_profile, output),
-        strict_paragraphs=False,
-    ))
-    return {"status": "PASS" if not errors else "FAIL", "errors": errors[:50]}
-
-
-def check_text(path: Path) -> str:
-    """검사용 글(표 안 글 포함). 긴 글·긴 줄은 잘라 검사 시간을 묶는다."""
-    text = _call_script(text_extract.extract_plain, path, include_tables=True)[:MAX_CHECK_TEXT_CHARS]
-    return "\n".join(line[:MAX_CHECK_LINE_CHARS] for line in text.splitlines())
-
-
-def content_report(args: dict[str, Any], text: str, ref_text: str | None) -> dict[str, Any] | None:
-    forbid = _words(args.get("forbid"), "forbid")
-    require = _words(args.get("require"), "require")
-    placeholders = bool(args.get("check_placeholders", True))
-    ratio_max = args.get("max_unchanged_ratio")
-    if ratio_max is not None and (isinstance(ratio_max, bool) or not isinstance(ratio_max, (int, float))
-                                  or not 0 <= ratio_max <= 1):
-        raise ToolError("max_unchanged_ratio: 0~1 사이 숫자여야 합니다.")
-    if ratio_max is not None and ref_text is None:
-        raise ToolError("max_unchanged_ratio는 기준 파일(reference_*)과 함께 써야 합니다.")
-    if not (forbid or require or placeholders or ratio_max is not None):
-        return None
-    findings = _call_script(content_guard.scan_text, text, forbid=forbid, forbid_regex=[], require=require,
-                            require_regex=[],
-                            placeholder_regex=content_guard.DEFAULT_PLACEHOLDER_PATTERNS if placeholders else [])
-    report: dict[str, Any] = {"findings": [f.__dict__ for f in findings[:MAX_FINDINGS]],
-                              "finding_count": len(findings)}
-    failed = bool(findings)
-    if ratio_max is not None:
-        ratio, same, total = content_guard.unchanged_line_ratio(ref_text or "", text)
-        report["unchanged_ratio"] = {"ratio": round(ratio, 4), "unchanged_lines": same, "lines": total,
-                                     "max": ratio_max}
-        failed = failed or ratio > ratio_max
-    report["status"] = "FAIL" if failed else "PASS"
-    return report
-
-
 def _encode(path: Path) -> str:
     return base64.b64encode(path.read_bytes()).decode("ascii")
 
@@ -387,8 +306,7 @@ def tool_check_hwpx(args: dict[str, Any], ctx: dict[str, Any] | None = None) -> 
         if content is not None:
             result["content_guard"] = content
         if bool(args.get("gonmun_lint", False)):
-            lint = _call_script(gonmun_lint.lint_text, text)
-            result["gonmun_lint"] = {"summary": lint["summary"], "findings": lint["findings"][:MAX_FINDINGS]}
+            result["gonmun_lint"] = lint_report(text)
         return result
 
 

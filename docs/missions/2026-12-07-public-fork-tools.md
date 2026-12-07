@@ -1,11 +1,11 @@
 # 공개판에 원작 hwpxskill 도구 되살리기
 상태: 진행
 부서: dev
-라운드: 1/2
+라운드: 2/2
 검수: -
 사람 결정: 0
 총괄에게: -
-갱신: 2026-12-07 16:43
+갱신: 2026-12-07 17:08
 
 ## 브리프
 - 요청(요지): 앞 임무에서 뺀 읽기·고치기를 되살린다. 원작 hwpxskill과 첫 판(외부 저장소 없이 base64로 주고받던 판)이 하던 일(글 뽑기·슬롯 뽑기·양식 그대로 고치기·검사)을 공개판 도구로 모두 둔다. 새로 만들기는 계획(안) 하나 그대로.
@@ -17,9 +17,44 @@
 ## 총괄 메모
 
 ## 라운드
+- R1 구현(16:43~17:03, 부서장 직접): 원작 스크립트 4개(`text_extract`·`content_guard`·`analyze_template`·`gonmun_lint`)를 원작 그대로,
+  `finalize_hwpx`를 원작 고침으로 넣고, `page_guard`에 원작 비교 함수 2개를 옮김. 파일 넣는 길 `inputs.py`(base64·서명 링크·로컬 폴더),
+  도구 4개 `file_tools.py`(첫 MCP 판의 고치기·검사 순서 그대로), 링크 속 '만드는 법'에 고치기 목록을 붙여 저장 없이 고친 문서도 링크로 줌.
+  - 코드 검사: `tests/run_all.py` → ALL PASSED·EXIT 0, 209개(compose 23 · file_tools 45 · inputs 45 · public_check 12 · readme 26 · security 40 · server 18).
+    세 입력 길마다 만들기 → 읽기·자리 → 한 자리 고치기 → validate PASS·page_guard PASS → 검사. 남용 거부: 3MB 넘는 base64, 압축 폭탄 2종,
+    항목 수, zip 경로 탈출, 헤더 크기 속이기, DTD/외부 엔티티, UTF-8 아닌 XML, 위조·다른 서버 링크, 서명은 맞아도 '..' 경로, 로컬 '..'·폴더 밖·
+    서버 소스·대체 스트림·NUL·디렉터리 연결(junction), Vercel에서 로컬 길 꺼짐. 심볼릭 링크 시험은 이 PC 권한으로 못 만들어 건너뜀(SKIP 표시).
+  - public_check 59개 파일 0건, 작성자 한 줄. 새로 받은 사람 흉내(c328190 전 132eae2): README 6단계·명령 9개, 만들기 validate PASS,
+    받은 파일 base64로 고치기 validate PASS·page_guard PASS, 틀린 비밀 값 404.
+  - 스스로 찾아 고침: 원작 `extract_markdown`은 표를 마크다운 표로 만들지 않는다(칸 글을 들여 쓴 줄로) → 도구 설명을 원작 동작대로 고침.
+    셸 heredoc 속 파이썬 글에서 역슬래시+t가 탭으로 바꿔 README·기록에 깨진 경로 2곳 → Edit로 고치고 탭 전수 검사.
+  - 검수: astra(gpt-6-astra, read-only, 증거 파일 같이 줌) 기준 A~D → 차단(실패 1). A 실패: 검사 글을 전체 200,000자·줄당 2,000자에서
+    조용히 잘라, 2,026자 문단 끝의 금지 낱말·TODO 2건과 날짜 오류 1건이 0건이 되어 FAIL이 PASS로 나옴(재현 포함). B·C·D 통과,
+    완료 기준 1~4 통과(심볼릭 링크 시험만 미실행, junction 시험 통과). 북극성: 예. 제안: 대응표에 출력 상한과 한컴 열기 검사 제외 이유.
+- R2 고침(17:04~): 검사 글을 자르지 않음 — 긴 줄은 2,000자 창을 200자(=낱말 최대 길이)씩 겹쳐 보고, 줄 번호는 원래 글 기준,
+  겹친 곳에서 두 번 찾은 것은 한 번만. 글 전체가 500,000자를 넘으면 그 검사만 `NOT_RUN`(통과 아님). 검사 코드를 `mcp_server/checks.py`로
+  떼어 냄(file_tools 401→319줄, 백로그 3 해소). 회귀 시험 `tests/test_checks.py` 9개: 창 경계 모든 위치의 낱말·200자 낱말·한 줄 두 오류·
+  경계의 문체 오류를 한 번씩, 상한 초과 NOT_RUN, HTTP로 2,000자 넘는 문단 → FAIL. 같은 문서를 고치기 전 코드(c328190)에 넣으면
+  `PASS 0`(검수 재현과 같음), 고친 뒤 `FAIL`. 제안 반영: 대응표 3절(출력 상한·한컴 열기 검사를 안 넣은 이유), README 한 줄.
+  - 코드 검사: `tests/run_all.py` → ALL PASSED·EXIT 0, 218개. public_check 61개 파일 0건.
 
 ## 결정
+- 검사는 잘라서 PASS를 내지 않는다: 창으로 나눠 다 보거나, 다 못 보면 NOT_RUN · 왜: 검수 A 실패(거짓 PASS) · 되돌리기: checks.split_windows.
+- 앞 임무 결정 "읽기·고치기는 보관소가 있어야 해서 뺀다"를 뒤집음 · 왜: base64·이 서버 링크·로컬 폴더 경로로 보관소 없이 된다 · 되돌리기: file_tools·inputs를 빼고 도구 목록을 compose 하나로.
+- 고친 결과도 링크로: 링크 속 만드는 법(계획(안) 입력 또는 로컬 파일 경로+sha256)에 고치기 목록(한 링크 20번까지)을 붙이고, 열 때 처음부터 다시 만든다 · 왜: 저장 없음 유지 · 한계: base64로 받은 파일은 다시 만들 수 없어 고친 결과를 `hwpx_base64`로만 준다(README에 씀).
+- 로컬 경로는 `run_local.py --files-dir`로만 켜고 Vercel(`VERCEL` 환경 변수)에서는 늘 끔. 원본이 바뀌면 그 링크는 거절 · 왜: 서버 파일 읽기를 막고, 링크가 다른 문서를 주지 않게.
+- 사용자 정규식(content_guard `forbid_regex`·`require_regex`)은 뺌 · 왜: 남의 정규식을 서버에서 돌리면 한 요청으로 오래 붙잡힘 · 대신 낱말 목록.
+- `analyze_template`의 XML 꺼내기, `office/` 풀기·묶기, `page_guard --write-structure`는 뺌(이유 `docs/tool_parity.md`).
+- 문서 문체 검사는 `check_hwpx`의 골라 쓰는 항목. public_check는 이름 `gonmun_lint`만 지우고 검사, 원작 스크립트 한 파일에서만 해당 낱말 허용(상수 옆에 이유).
+- 요청 본문 상한 1MB → 9MB(base64 파일 둘). Vercel 쪽 4.5MB 한도는 README에 씀(재 보지 않음).
+- 받은 파일 고치기 확인용 `tools/try_edit.py`를 더하고 README 6단계로 둠 · 왜: 완료 기준 3을 README 명령만으로 재기 위해.
+- 로컬 서버 시험 포트를 8765로 띄움(README 4단계 명령 그대로가 아님). 결과에 영향 없음.
 
 ## 백로그
+1. 실제 채팅 앱(Claude·Gemini·ChatGPT)이 올린 한글 파일을 base64로 넘기는지, 받은 `hwpx_base64`를 파일로 내려 주는지 — 확인 못 함(README에 '확인하지 못한 것'으로 씀).
+2. 선택 사항이던 올리기 화면(외부 서비스, 기본 끔)은 만들지 않음. 1번 결과를 본 뒤 필요하면.
+3. (R2에서 해소) 검사 코드를 `checks.py`로 뗌.
+4. 고친 파일은 한컴오피스로 열어 보지 않았다(validate·page_guard만). 한 번 열어 볼 것.
+5. 심볼릭 링크 탈출 시험은 Windows 권한으로 건너뜀(junction으로는 시험함). macOS·리눅스에서 한 번 돌려 볼 것.
 
 ## 회고
