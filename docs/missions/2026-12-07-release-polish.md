@@ -16,6 +16,7 @@
 - 예산: 라운드 1 · 25분 · 유료 0 · push 없음(총괄이 한다)
 
 ## 총괄 메모
+- 2026-12-07 19:00 · 마감(close.py) 공개 뒤 손질: README 첫 단계를 실제 저장소 주소·폴더 hwpx_gemini로, 서버 이름 hwpx_gemini, 치환 늘어남 계산이 표 칸 글을 한 번만 세게 고침(앞 재검수 지적). 공개 저장소에 f8461f6까지 반영 · 검사 tests/run_all.py 231 ALL PASSED · public_check 62파일 0건 · git grep 옛 이름 0 · 작성자 1줄 · fetch behind 0 뒤 fast-forward push 총괄 재실행 · 커밋 d4c808d·f8461f6 · 개입 0분 · 다시 시킨 0 · 라운드 1/1
 
 ## 라운드
 - R1(18:34~18:56, 부서장 직접):
