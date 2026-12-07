@@ -47,13 +47,13 @@
 | `finalize_hwpx.py --strip-linesegarray` | `edit_hwpx` 안에서 늘 | 원작 순서 그대로(고치기 → 네임스페이스 → 줄 배치 캐시 제거) |
 | `finalize_hwpx.py --layout`, `validate.py --layout` | `edit_hwpx`·`check_hwpx`의 `validate.layout_warnings` | |
 | `validate.py` | `edit_hwpx`·`check_hwpx`의 `validate` | `compose_hwpx`는 통과 못 하면 링크를 주지 않는다 |
-| `page_guard.py`(문단·쪽 나눔·표 수·표 모양, 글자 예산) | `edit_hwpx`의 `page_guard`(원본과 비교), `check_hwpx` · `reference_*` | 원작 README의 양식 편집 조합(`--skip-text-drift --no-strict-paragraph-budget`)과 같은 비교 |
+| `page_guard.py`(문단·쪽 나눔·표 수·표 모양, 글자 예산) | `edit_hwpx`의 `page_guard`(원본과 비교), `check_hwpx` · `reference_*` | 원작 README의 양식 편집 조합(`--skip-text-drift --no-strict-paragraph-budget`)과 같은 비교: 문단·쪽 나눔·표 수·표 모양, 표 칸과 표 밖 문단의 글자 예산(문단 예산은 R3에서 원작대로 되살림, 시험 `tests/test_checks.py`) |
 | `page_guard.py --write-structure`(구조 지문 저장·비교) | 빠짐 | 첫 MCP 판 기록에 원작 함수가 XML 주석이 든 문서에서 멈춘다고 되어 있어 넣지 않았다(이 판에서 다시 재 보지는 않음). 표 모양·개수 비교는 위 page_guard가 한다 |
 | `content_guard.py` 금지·필수 낱말(`forbid`·`require`) | `check_hwpx` · `forbid` · `require` | 스크립트 원작 그대로 |
-| `content_guard.py` 자리표시 찾기(○○, `{{…}}`, TODO 등) | `check_hwpx` · `check_placeholders`(기본 참) | |
+| `content_guard.py` 자리표시 찾기(○○, `{{…}}`, TODO 등) | `check_hwpx` · `check_placeholders`(기본 참) | `{{…}}`·`<<…>>` 두 규칙만 같은 답을 내는 선형 방법으로 돌린다(아래 3절) |
 | `content_guard.py --max-unchanged-ratio`(원본과 같은 줄 비율) | `check_hwpx` · `max_unchanged_ratio` + `reference_*` | |
 | `content_guard.py` 정규식(`forbid_regex`·`require_regex`) | 빠짐 | 남이 보낸 정규식을 서버에서 돌리면 한 요청으로 서버를 오래 붙잡을 수 있다(정규식 폭주). 낱말 목록으로 대신한다 |
-| `gonmun_lint.py` 문서 문체 검사 | `check_hwpx` · `gonmun_lint` | 스크립트 원작 그대로. 글은 `text_extract`로 뽑아 넣는다(원작의 정규식 글 뽑기 대신) |
+| `gonmun_lint.py` 문서 문체 검사 | `check_hwpx` · `gonmun_lint` | 스크립트의 규칙 원작 그대로. 글은 `text_extract`로 뽑아 넣는다(원작의 정규식 글 뽑기 대신). 규칙 하나(`MONEY_CHEONWON`)만 같은 일치를 내는 선형 정규식으로 돌린다(아래 3절) |
 | `build_hwpx.py`(바탕 서식 + 본문으로 묶기) | `compose_hwpx` 안에서 | 바탕 서식은 `base` 하나 |
 | `create_document.py`, `templates/` 다른 서식(보고서·회의록·제안서 등) | 빠짐 | 새로 만들기는 계획(안) 한 종류만 둔다(정한 범위) |
 | `office/pack.py`·`office/unpack.py`(XML 폴더로 풀고 다시 묶기) | 빠짐 | 사람이 XML 파일을 직접 고칠 때 쓰는 파일 작업이다. 서버는 파일을 남기지 않고, 양식 그대로 고치기는 `edit_hwpx`가 한다 |
@@ -62,7 +62,9 @@
 
 - 출력 상한(넘으면 잘랐다는 칸을 함께 준다): `read_hwpx` 글 300,000자(`truncated`), `slots_hwpx` 자리 3,000개(`truncated`),
   검사 찾은 곳 100개(`finding_count`에 전체 수).
-- 낱말·자리표시·문체 검사는 글을 자르지 않는다. 긴 줄은 2,000자 창으로 나눠 200자씩 겹쳐 보고(낱말은 200자까지),
+- 낱말·자리표시·문체 검사는 원작처럼 줄 전체를 훑고 글을 자르거나 나누지 않는다. 원작 정규식 가운데 줄 길이의 제곱으로
+  느려지는 셋(자리표시 `{{…}}`·`<<…>>`, 문체 `MONEY_CHEONWON`)만 같은 답을 내는 선형 방법으로 바꿨다(50만 자 한 줄 최악 입력에서
+  원작 정규식 추정 72초·104초·1,062초 → 바꾼 뒤 검사 전체 0.11초). 무작위 글 4,000여 개에서 원작 함수와 결과 차이 0개.
   글 전체가 500,000자를 넘으면 그 검사만 `NOT_RUN`(통과가 아님)으로 보고한다. 시험: `tests/test_checks.py`.
 - 한컴오피스로 실제 열어 보는 검사(원작 README가 권하는 마지막 눈 확인)는 도구에 없다. 서버(Vercel·로컬)에 한글 프로그램이 없고,
   사람이 결과 파일을 열어 보는 일이기 때문이다. 만든 계획(안)은 앞 임무에서 한글로 한 번 열어 확인했고(`docs/fresh_clone_check.md`), 고친 파일은 한글로 열어 보지 않았다(validate·page_guard만).

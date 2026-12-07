@@ -1,16 +1,18 @@
 """검사 보고: validate·줄 배치, page_guard(원본과 비교), content_guard(낱말·자리표시·같은 줄 비율), 문서 문체 검사.
 
-글을 자르지 않는다(검수 R1: 줄을 2,000자에서 자르면 뒤쪽 금지 낱말·TODO를 못 봐 FAIL이 PASS가 됐다).
-  - 긴 줄은 WINDOW_CHARS 창으로 나눠 보되 창끼리 WINDOW_OVERLAP만큼 겹친다. 낱말은 MAX_WORD_CHARS(=겹침) 이하라
-    어떤 낱말도 한 창 안에 통째로 들어간다. 정규식이 아주 긴 줄 하나에서 오래 도는 것도 막는다.
-  - 찾은 곳의 줄 번호는 원래 글의 줄 번호다. 겹친 곳에서 두 번 찾은 것은 한 번만 센다.
+낱말·자리표시·문체 검사는 원작처럼 줄 전체를 훑고, 원작 함수와 같은 결과를 낸다(tests/test_checks.py가 원작과 대조).
+글을 자르지도 나누지도 않는다(검수 R1: 자르면 거짓 PASS, R2: 창 경계에서 놓침).
+  - 원작 정규식 가운데 줄 길이의 제곱으로 느려지는 셋만 같은 답을 내는 선형 방법으로 바꿔 돌린다(2026-12-07 잼,
+    50만 자 한 줄 최악 입력: 자리표시 `{{…}}` 약 72초·`<<…>>` 약 104초, 문체 규칙 MONEY_CHEONWON 약 1,062초 → 바꾼 뒤 아래 시험 참고).
+    나머지 규칙은 같은 잼에서 0.06초 이하라 원작 정규식 그대로 쓴다.
   - 글 전체가 MAX_CHECK_TEXT_CHARS를 넘으면 낱말·문체 검사는 NOT_RUN(이유와 함께)으로 보고한다. PASS라고 하지 않는다.
 
-검증: tests/test_file_tools.py(흐름), tests/test_inputs.py(긴 문단 회귀)
+검증: tests/test_checks.py(원작 대조·시간·page_guard 문단 예산), tests/test_file_tools.py(흐름)
 """
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -26,44 +28,42 @@ import validate as validate_mod  # noqa: E402
 MAX_CHECK_TEXT_CHARS = 500_000        # 낱말·문체 검사에 넣는 글 전체 상한(넘으면 NOT_RUN)
 MAX_WORDS = 50                        # forbid·require 낱말 수
 MAX_WORD_CHARS = 200
-WINDOW_CHARS = 2000                   # 긴 줄을 나눠 보는 창 크기
-WINDOW_OVERLAP = MAX_WORD_CHARS       # 창 겹침 = 낱말 최대 길이
 MAX_FINDINGS = 100
+
+# 원작 자리표시 정규식 → (여는 글, 닫는 글자). re.search와 같은 답을 _wrapped가 줄 길이에 비례해 낸다.
+SLOW_PLACEHOLDERS = {r"\{\{[^}]+\}\}": ("{{", "}"), r"<<[^>]+>>": ("<<", ">")}
+# 원작 문체 규칙 → 같은 일치를 내는 선형 정규식. 숫자 줄의 가운데에서 시작하는 일치는 줄 처음에서 시작해도 되므로
+# (?<!\d)로 시작 자리를 줄이고, 되돌아갈 일이 없는 곳은 소유 수량자(++, *+)로 막는다.
+LINEAR_RULES = {"MONEY_CHEONWON": (r"\d+\s*천\s*원", re.compile(r"(?<!\d)\d++\s*+천\s*+원"))}
 
 
 class CheckText(NamedTuple):
     full: str                         # 뽑은 글 그대로(표 안 글 포함)
-    windows: list[tuple[int, int, str]]   # (원래 줄 번호, 그 줄 안 시작 위치, 창 글)
     too_long: bool
 
 
 def check_text(path: Path) -> CheckText:
-    return split_windows(_call_script(text_extract.extract_plain, path, include_tables=True))
+    return text_for_check(_call_script(text_extract.extract_plain, path, include_tables=True))
 
 
-def split_windows(full: str) -> CheckText:
-    if len(full) > MAX_CHECK_TEXT_CHARS:
-        return CheckText(full, [], True)
-    step = WINDOW_CHARS - WINDOW_OVERLAP
-    windows: list[tuple[int, int, str]] = []
-    for no, line in enumerate(full.splitlines(), start=1):
-        start = 0
-        while True:
-            windows.append((no, start, line[start:start + WINDOW_CHARS]))
-            if start + WINDOW_CHARS >= len(line):
-                break
-            start += step
-    return CheckText(full, windows, False)
-
-
-def _owns(window: tuple[int, int, str], offset: int) -> bool:
-    """창 안 offset에서 시작한 것을 이 창이 셀까(겹친 앞부분에서 시작한 것은 앞 창이 이미 셌다)."""
-    _, start, _ = window
-    return start == 0 or offset >= WINDOW_OVERLAP
+def text_for_check(full: str) -> CheckText:
+    return CheckText(full, len(full) > MAX_CHECK_TEXT_CHARS)
 
 
 def _not_run() -> dict[str, Any]:
     return {"status": "NOT_RUN", "reason": f"글이 {MAX_CHECK_TEXT_CHARS:,}자를 넘어 검사하지 않았습니다(통과가 아님)."}
+
+
+def _wrapped(line: str, opener: str, closer: str) -> bool:
+    """re.search(opener + '[^c]+' + c + c, line)이 찾는가(c = closer). 닫는 글자로 나눈 조각 k 안에 opener가 있고
+    그 뒤에 한 글자 이상 남으며, 바로 다음 조각이 비어(닫는 글자 두 개 연속) 있으면 일치가 있다."""
+    pieces = line.split(closer)
+    for k in range(len(pieces) - 2):
+        if pieces[k + 1] == "":
+            at = pieces[k].find(opener)
+            if at != -1 and at + len(opener) < len(pieces[k]):
+                return True
+    return False
 
 
 # ---------------------------------------------------------------- 구조·쪽
@@ -111,19 +111,22 @@ def words(values: Any, label: str) -> list[str]:
     return [_text(v, label) for v in values]
 
 
-def _scan_windows(ct: CheckText, forbid: list[str], placeholders: bool) -> list[dict[str, Any]]:
-    """원작 content_guard.scan_text를 창마다 불러 원래 줄 번호로 바꾼다. 같은 줄·같은 낱말은 한 번(원작도 줄마다 한 번)."""
-    seen: set[tuple[str, str, int]] = set()
-    found: list[dict[str, Any]] = []
-    for no, _, chunk in ct.windows:
-        hits = _call_script(content_guard.scan_text, chunk, forbid=forbid, forbid_regex=[], require=[],
-                            require_regex=[],
-                            placeholder_regex=content_guard.DEFAULT_PLACEHOLDER_PATTERNS if placeholders else [])
-        for f in hits:
-            key = (f.kind, f.pattern, no)
-            if key not in seen:
-                seen.add(key)
-                found.append({"kind": f.kind, "pattern": f.pattern, "line": no, "text": f.text})
+def scan_text(text: str, forbid: list[str], require: list[str], placeholders: bool) -> list[Any]:
+    """원작 content_guard.scan_text(정규식 칸 없이)와 같은 결과·같은 순서. 느린 자리표시 둘만 _wrapped로."""
+    lines = text.splitlines()
+    found: list[Any] = []
+    for needle in forbid:
+        found += content_guard._scan_literal(lines, needle, "forbidden")
+    for pattern in content_guard.DEFAULT_PLACEHOLDER_PATTERNS if placeholders else []:
+        slow = SLOW_PLACEHOLDERS.get(pattern)
+        if slow is None:
+            found += content_guard._scan_regex(lines, pattern, "placeholder")
+        else:
+            found += [content_guard.Finding("placeholder", pattern, no, content_guard._line_preview(line))
+                      for no, line in enumerate(lines, start=1) if _wrapped(line, *slow)]
+    for needle in require:
+        if needle not in text:
+            found.append(content_guard.Finding("missing-required", needle, 0, ""))
     return found
 
 
@@ -141,10 +144,8 @@ def content_report(args: dict[str, Any], ct: CheckText, ref: CheckText | None) -
         return None
     if ct.too_long or (ref is not None and ref.too_long):
         return _not_run()
-    findings = _scan_windows(ct, forbid, placeholders)
-    findings += [{"kind": "missing-required", "pattern": w, "line": 0, "text": ""}
-                 for w in require if not any(w in chunk for _, _, chunk in ct.windows)]
-    report: dict[str, Any] = {"findings": findings[:MAX_FINDINGS], "finding_count": len(findings)}
+    findings = scan_text(ct.full, forbid, require, placeholders)
+    report: dict[str, Any] = {"findings": [f.__dict__ for f in findings[:MAX_FINDINGS]], "finding_count": len(findings)}
     failed = bool(findings)
     if ratio_max is not None:
         ratio, same, total = content_guard.unchanged_line_ratio(ref.full, ct.full)
@@ -157,20 +158,25 @@ def content_report(args: dict[str, Any], ct: CheckText, ref: CheckText | None) -
 
 # ---------------------------------------------------------------- 문서 문체
 
-def lint_report(ct: CheckText) -> dict[str, Any]:
-    """원작 gonmun_lint.lint_text와 같은 규칙·같은 결과 꼴. 줄 대신 창을 돌고, 겹친 곳에서 시작한 것은 앞 창만 센다."""
-    if ct.too_long:
-        return _not_run()
+def lint_text(text: str) -> dict[str, Any]:
+    """원작 gonmun_lint.lint_text와 같은 결과(같은 규칙·순서·꼴). LINEAR_RULES의 규칙만 선형 정규식으로 바꿔 돌린다."""
     findings: list[dict[str, Any]] = []
-    for window in ct.windows:
-        no, _, chunk = window
+    for line_no, line in enumerate(text.splitlines(), 1):
         for code, severity, rx, message, suggest in gonmun_lint._RULES:
-            for match in rx.finditer(chunk):
-                if _owns(window, match.start()):
-                    findings.append({"line": no, "match": match.group(0).strip(), "rule": code,
-                                     "severity": severity, "message": message, "suggest": suggest})
+            linear = LINEAR_RULES.get(code)
+            if linear is not None and linear[0] == rx.pattern:
+                rx = linear[1]
+            for match in rx.finditer(line):
+                findings.append({"line": line_no, "match": match.group(0).strip(), "rule": code,
+                                 "severity": severity, "message": message, "suggest": suggest})
     counts: dict[str, int] = {}
     for f in findings:
         counts[f["severity"]] = counts.get(f["severity"], 0) + 1
-    summary = {"total": len(findings), **counts, "ok": counts.get("error", 0) == 0}
-    return {"summary": summary, "findings": findings[:MAX_FINDINGS]}
+    return {"findings": findings, "summary": {"total": len(findings), **counts, "ok": counts.get("error", 0) == 0}}
+
+
+def lint_report(ct: CheckText) -> dict[str, Any]:
+    if ct.too_long:
+        return _not_run()
+    lint = lint_text(ct.full)
+    return {"summary": lint["summary"], "findings": lint["findings"][:MAX_FINDINGS]}

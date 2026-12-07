@@ -19,7 +19,7 @@
 | `scripts/validate.py` | `scripts/validate.py` | 원작 고침 | 바뀐 줄 217 |
 | `scripts/edit_hwpx.py` | `scripts/edit_hwpx.py` | 원작 고침 | 바뀐 줄 632. `edit_hwpx` 도구(양식 그대로 고치기)와 zip 보존 쓰기(`write_raw_preserving_zip`) |
 | `scripts/hwpx_slots.py` | `scripts/hwpx_slots.py` | 원작 고침 | 바뀐 줄 130. `slots_hwpx` 도구, `edit_hwpx.py`가 읽고, 합계 확인(`tools.py`)이 표 칸을 찾을 때 쓴다 |
-| `scripts/page_guard.py` | `scripts/page_guard.py` | 원작 고침 | 바뀐 줄 496. `edit_hwpx`·`check_hwpx`의 비교. 끝의 `_slots_by_key`·`compare_text_budget_profile`은 원작에서 그대로 옮김 |
+| `scripts/page_guard.py` | `scripts/page_guard.py` | 원작 고침 | 바뀐 줄 503. `edit_hwpx`·`check_hwpx`의 비교. 끝의 `_slots_by_key`·`compare_text_budget_profile`과 표 밖 문단 예산 수집(`collect_text_budget_profile` 앞부분·도움 함수 3개)은 원작에서 옮김 |
 | `scripts/finalize_hwpx.py` | `scripts/finalize_hwpx.py` | 원작 고침 | 바뀐 줄 154. 줄 배치 캐시 제거·줄 배치 경고 |
 | `scripts/text_extract.py` | `scripts/text_extract.py` | 원작 그대로 | `read_hwpx`, 검사용 글 뽑기 |
 | `scripts/analyze_template.py` | `scripts/analyze_template.py` | 원작 그대로 | `read_hwpx` · `format: structure` |

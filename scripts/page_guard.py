@@ -175,11 +175,64 @@ def _estimated_cell_capacity(cell: etree._Element, char_height: int) -> int:
     return max(chars_per_line * line_count, 1)
 
 
+# 원작 page_guard.py에서 그대로 옮김(표 밖 문단의 글자 예산, 2026-12-07 되살림).
+def _direct_run_text_of(paragraph: etree._Element) -> str:
+    return "".join(
+        _text_of_t_node(t)
+        for t in paragraph.xpath("./hp:run/hp:t", namespaces=NS)
+    )
+
+
+def _is_inside_cell(el: etree._Element) -> bool:
+    parent = el.getparent()
+    while parent is not None:
+        if etree.QName(parent).localname == "tc":
+            return True
+        parent = parent.getparent()
+    return False
+
+
+def _is_container_paragraph(el: etree._Element) -> bool:
+    if etree.QName(el).localname != "p":
+        return False
+    if el.xpath(".//hp:p", namespaces=NS):
+        return True
+    return bool(el.xpath("./hp:run/*[not(self::hp:t)]", namespaces=NS))
+
+
 def collect_text_budget_profile(hwpx_path: Path) -> dict[str, Any]:
     root = _parse_section(hwpx_path)
     header = _parse_header(hwpx_path)
     char_heights = _char_heights_by_id(header)
     slots: list[TextSlot] = []
+
+    # 원작 그대로: 표 밖·안의 모든 실제 글 문단(컨테이너 문단 제외). 예산 = 원본 글자 수(띄어쓰기 뺌).
+    # 원작의 "".join(text.split()) 대신 _normalized_len(같은 수, 낱말 목록을 만들지 않음)을 쓴다.
+    paragraphs = root.xpath(".//hp:p", namespaces=NS)
+    for idx, p in enumerate(paragraphs):
+        if _is_container_paragraph(p):
+            continue
+        text = _direct_run_text_of(p)
+        if not text:
+            text = _text_of(p)
+        nospace = _normalized_len(text)
+        slots.append(
+            TextSlot(
+                kind="paragraph",
+                key=f"p:{idx}",
+                text_len=len(text),
+                text_len_nospace=nospace,
+                max_chars=nospace,
+                text_preview=_preview(text),
+                meta={
+                    "paraPrIDRef": p.get("paraPrIDRef", ""),
+                    "styleIDRef": p.get("styleIDRef", ""),
+                    "pageBreak": p.get("pageBreak", ""),
+                    "columnBreak": p.get("columnBreak", ""),
+                    "inside_cell": _is_inside_cell(p),
+                },
+            )
+        )
 
     tables = root.xpath(".//hp:tbl", namespaces=NS)
     for table_idx, table in enumerate(tables):
