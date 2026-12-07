@@ -43,6 +43,10 @@ macOS·리눅스 명령은 이 PC에서 돌려 보지 않았다(Windows만 있�
 단계 수: README 단계 **6개**, 사람이 치는 명령 **9개**(앞의 8개 + 받은 파일 고치기 1개)로 만들기와 고치기를 모두 했다. 막힌 곳 0.
 실제 AI 앱에서 파일을 base64로 넘기는 것은 이 확인에 들지 않는다(README "어느 앱에서 무엇이 되나").
 
+검사 고침(커밋 `da8de3f`, page_guard가 표 밖 문단 예산도 봄) 뒤 새 폴더에서 1~6단계를 다시 했다. 이번에는 4단계를 README 그대로
+(기본 포트 8000) 띄웠다: 5단계 `4. validate PASS`(10,776바이트), 6단계 `validate PASS, page_guard PASS`·`4. validate PASS`,
+틀린 비밀 값 `HTTP 404`. 단계 수는 같다(6단계·명령 9개).
+
 ## 1쪽 그림
 
 받은 파일을 한컴오피스 한글 COM(`HWPFrame.HwpObject`, `Open` → `CreatePageImage` 1쪽)으로 그렸다: 1쪽, 맨 위 제목 띠에
