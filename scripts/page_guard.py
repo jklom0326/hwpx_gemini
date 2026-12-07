@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""
+page_guard.py - HWPX 레퍼런스 대비 페이지 드리프트 위험 검사
+
+실제 렌더러의 쪽수 계산을 대체할 수는 없지만, 쪽수 변화로 이어지기 쉬운 구조 변경을 잡는다.
+- collect_metrics: 문단 수 / 표 수 / 표 모양(rowCnt, colCnt, width, height) / pageBreak·columnBreak 수
+- collect_text_budget_profile: 표 칸마다 칸 너비로 어림한 글자 수(edit_hwpx가 칸 너비 넘김을 알릴 때 씀)
+"""
+
+from __future__ import annotations
+
+import zipfile
+from dataclasses import dataclass, asdict, field
+from io import BytesIO
+from pathlib import Path
+from typing import Any, List, Tuple
+
+from lxml import etree
+from hwpx_slots import _normalized_len, owned_cells
+
+NS = {
+    "hp": "http://www.hancom.co.kr/hwpml/2011/paragraph",
+    "hs": "http://www.hancom.co.kr/hwpml/2011/section",
+}
+
+
+@dataclass
+class Metrics:
+    paragraph_count: int
+    page_break_count: int
+    column_break_count: int
+    table_count: int
+    table_shapes: List[Tuple[str, str, str, str, str, str]]
+
+
+@dataclass
+class TextSlot:
+    kind: str
+    key: str
+    text_len: int
+    text_len_nospace: int
+    max_chars: int
+    text_preview: str = ""
+    meta: dict[str, Any] = field(default_factory=dict)
+
+
+def _read_section_xml_bytes(hwpx_path: Path) -> bytes:
+    with zipfile.ZipFile(hwpx_path, "r") as zf:
+        return zf.read("Contents/section0.xml")
+
+
+def _read_header_xml_bytes(hwpx_path: Path) -> bytes | None:
+    with zipfile.ZipFile(hwpx_path, "r") as zf:
+        if "Contents/header.xml" not in zf.namelist():
+            return None
+        return zf.read("Contents/header.xml")
+
+
+def _parse_section(hwpx_path: Path) -> etree._Element:
+    section_bytes = _read_section_xml_bytes(hwpx_path)
+    return etree.parse(BytesIO(section_bytes)).getroot()
+
+
+def _parse_header(hwpx_path: Path) -> etree._Element | None:
+    header_bytes = _read_header_xml_bytes(hwpx_path)
+    if header_bytes is None:
+        return None
+    return etree.parse(BytesIO(header_bytes)).getroot()
+
+
+def _text_of_t_node(t_node: etree._Element) -> str:
+    return "".join(t_node.itertext())
+
+
+def _text_of(scope: etree._Element) -> str:
+    return "".join(
+        _text_of_t_node(t)
+        for t in scope.xpath(".//hp:t", namespaces=NS)
+    )
+
+
+def _preview(text: str, limit: int = 40) -> str:
+    head = text[:limit + 1].replace("\n", " ")       # 앞부분만 바꾼다(칸 글은 수백만 자일 수 있다)
+    return head if len(head) <= limit else head[:limit] + "..."
+
+
+def collect_metrics(hwpx_path: Path) -> Metrics:
+    root = _parse_section(hwpx_path)
+
+    paragraphs = root.xpath(".//hs:sec/hp:p", namespaces=NS)
+    if not paragraphs:
+        paragraphs = root.xpath(".//hp:p", namespaces=NS)
+
+    page_break_count = sum(1 for p in paragraphs if p.get("pageBreak") == "1")
+    column_break_count = sum(1 for p in paragraphs if p.get("columnBreak") == "1")
+
+    tables = root.xpath(".//hp:tbl", namespaces=NS)
+    table_shapes: List[Tuple[str, str, str, str, str, str]] = []
+    for t in tables:
+        sz = t.find("hp:sz", namespaces=NS)
+        width = sz.get("width", "") if sz is not None else ""
+        height = sz.get("height", "") if sz is not None else ""
+        table_shapes.append(
+            (
+                t.get("rowCnt", ""),
+                t.get("colCnt", ""),
+                width,
+                height,
+                t.get("repeatHeader", ""),
+                t.get("pageBreak", ""),
+            )
+        )
+
+    return Metrics(
+        paragraph_count=len(paragraphs),
+        page_break_count=page_break_count,
+        column_break_count=column_break_count,
+        table_count=len(tables),
+        table_shapes=table_shapes,
+    )
+
+
+def _char_heights_by_id(header_root: etree._Element | None) -> dict[str, int]:
+    if header_root is None:
+        return {}
+
+    heights: dict[str, int] = {}
+    for char_pr in header_root.xpath(".//hh:charPr", namespaces={**NS, "hh": "http://www.hancom.co.kr/hwpml/2011/head"}):
+        cid = char_pr.get("id")
+        if not cid:
+            continue
+        try:
+            heights[cid] = int(char_pr.get("height", "1000"))
+        except ValueError:
+            heights[cid] = 1000
+    return heights
+
+
+def _first_run_char_height(scope: etree._Element, char_heights: dict[str, int]) -> int:
+    run = scope.find(".//hp:run", namespaces=NS)
+    if run is None:
+        return 1000
+    char_id = run.get("charPrIDRef", "0")
+    return char_heights.get(char_id, 1000)
+
+
+def _int_attr(el: etree._Element | None, name: str, default: int = 0) -> int:
+    if el is None:
+        return default
+    try:
+        return int(el.get(name, str(default)))
+    except ValueError:
+        return default
+
+
+def _estimated_cell_capacity(cell: etree._Element, char_height: int) -> int:
+    """Estimate a conservative single-cell text budget.
+
+    HWPX uses HWPUNIT. char height is 100x point size. A Korean glyph is roughly
+    square, so using 0.95 * char_height as average advance gives a practical
+    guard without depending on a renderer.
+    """
+
+    cell_sz = cell.find("hp:cellSz", namespaces=NS)
+    margin = cell.find("hp:cellMargin", namespaces=NS)
+    width = _int_attr(cell_sz, "width")
+    height = _int_attr(cell_sz, "height")
+    margin_x = _int_attr(margin, "left") + _int_attr(margin, "right")
+    margin_y = _int_attr(margin, "top") + _int_attr(margin, "bottom")
+    inner_width = max(width - margin_x, 0)
+    inner_height = max(height - margin_y, char_height)
+    avg_advance = max(int(char_height * 0.95), 1)
+    chars_per_line = max(inner_width // avg_advance, 1)
+    line_count = max(inner_height // max(int(char_height * 1.55), 1), 1)
+    return max(chars_per_line * line_count, 1)
+
+
+def collect_text_budget_profile(hwpx_path: Path) -> dict[str, Any]:
+    root = _parse_section(hwpx_path)
+    header = _parse_header(hwpx_path)
+    char_heights = _char_heights_by_id(header)
+    slots: list[TextSlot] = []
+
+    tables = root.xpath(".//hp:tbl", namespaces=NS)
+    for table_idx, table in enumerate(tables):
+        seen_cells: dict[tuple[str, str], int] = {}
+        for cell in owned_cells(table):
+            addr = cell.find("hp:cellAddr", namespaces=NS)
+            if addr is None:
+                continue
+            row = addr.get("rowAddr", "")
+            col = addr.get("colAddr", "")
+            coord = (row, col)
+            occurrence = seen_cells.get(coord, 0)
+            seen_cells[coord] = occurrence + 1
+            text = _text_of(cell)
+            # 5차 보안 검수(2026-12-07, R4 남은 길): "".join(text.split())은 칸 글의 낱말 목록을 통째로 만들었다
+            # ('ab ' 300만 번인 칸 하나에 +160MB). 띄어쓰기 뺀 글자 수만 세면 된다.
+            nospace = _normalized_len(text)
+            char_height = _first_run_char_height(cell, char_heights)
+            estimated = _estimated_cell_capacity(cell, char_height)
+            slots.append(
+                TextSlot(
+                    kind="cell",
+                    key=f"cell:{table_idx}:{row}:{col}:{occurrence}",
+                    text_len=len(text),
+                    text_len_nospace=nospace,
+                    max_chars=max(nospace, estimated),
+                    text_preview=_preview(text),
+                    meta={
+                        "table": table_idx,
+                        "row": row,
+                        "col": col,
+                        "occurrence": occurrence,
+                        "estimated_capacity": estimated,
+                        "char_height": char_height,
+                        "borderFillIDRef": cell.get("borderFillIDRef", ""),
+                    },
+                )
+            )
+
+    return {
+        "version": 1,
+        "source": str(hwpx_path),
+        "budget_unit": "non_whitespace_characters",
+        "slots": [asdict(slot) for slot in slots],
+    }

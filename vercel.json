@@ -1,0 +1,16 @@
+{
+  "functions": {
+    "api/mcp.py": {
+      "maxDuration": 30,
+      "includeFiles": "{mcp_server,scripts,templates}/**"
+    }
+  },
+  "rewrites": [
+    { "source": "/", "destination": "/api/mcp?r=home" },
+    { "source": "/mcp/:key", "destination": "/api/mcp?r=mcp&k=:key" },
+    { "source": "/download", "destination": "/api/mcp?r=download" }
+  ],
+  "headers": [
+    { "source": "/(.*)", "headers": [ { "key": "X-Robots-Tag", "value": "noindex, nofollow" } ] }
+  ]
+}

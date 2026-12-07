@@ -1,0 +1,212 @@
+"""MCP 도구 구현: compose_hwpx 하나(계획(안) 새로 만들기).
+
+무엇을 하나
+  - 입력(제목·블록)을 검사하고(compose.validate_params) 틀린 요일·날짜 표기를 바로잡는다(fixups).
+  - compose가 짠 서식표·본문을 scripts/의 build_hwpx → fix_namespaces로 HWPX로 묶고 validate로 구조를 검사한다.
+    검사를 못 통과하면 링크를 주지 않는다. 요청마다 새 임시 폴더에서 서버가 정한 이름의 파일만 쓴다.
+  - 결과는 내려받기 링크(download_link.py: 입력을 암호화해 링크에 넣음, 1일)와 빈칸·안내 목록이다.
+  - render_download: 링크를 열면 같은 입력으로 문서를 다시 만든다(입력도 처음처럼 다시 검사).
+
+검증: tests/test_compose.py
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+from typing import Any, NamedTuple
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / "scripts"
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+
+import build_hwpx  # noqa: E402
+import fix_namespaces  # noqa: E402
+import hwpx_slots  # noqa: E402
+import validate as validate_mod  # noqa: E402
+
+from lxml import etree  # noqa: E402
+
+from mcp_server import compose, download_link, fixups  # noqa: E402
+
+MAX_HWPX_BYTES = 3 * 1024 * 1024        # 만든 파일 상한
+MAX_TOTAL_INPUT_CHARS = 200_000         # 정리된 입력(JSON) 글자 상한
+MAX_NOTES = 15
+FILENAME_BAD_RE = re.compile(r'[\\/:*?"<>|\x00-\x1f]+')
+TOTAL_LABEL_RE = re.compile(r"^\s*(?:합\s*계|총\s*계|총\s*액|계)\s*$")
+AMOUNT_RE = re.compile(r"^\s*+금?\s*+(\d{1,3}(?:,\d{3})+|\d+)\s*+원?\s*+$")
+
+
+class ToolError(Exception):
+    """사용자에게 그대로 보여 줄 도구 오류."""
+
+
+class Workdir:
+    """요청 하나용 임시 폴더. 파일 이름은 서버가 정한 고정 이름만 쓴다."""
+
+    def __init__(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory(prefix="hwpxmcp-")
+        self.path = Path(self._tmp.name)
+
+    def __enter__(self) -> "Workdir":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._tmp.cleanup()
+
+
+def _call_script(fn, *args, **kwargs):
+    """scripts/ 함수는 오류 때 SystemExit을 던진다. 서버가 죽지 않게 ToolError로 바꾼다."""
+    try:
+        return fn(*args, **kwargs)
+    except SystemExit as exc:
+        raise ToolError(str(exc.code) if exc.code not in (None, 0) else "스크립트가 중단되었습니다.")
+    except ToolError:
+        raise
+    except Exception as exc:  # lxml 파싱 오류 등
+        raise ToolError(f"{type(exc).__name__}: {str(exc)[:300]}")
+
+
+def compose_params(args: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """compose_hwpx 입력 검사. 내려받기 링크도 같은 값으로 다시 짠다."""
+    try:
+        params, warnings = compose.validate_params(args)
+    except compose.ComposeError as exc:
+        raise ToolError(str(exc))
+    size = len(json.dumps(params, ensure_ascii=False))
+    if size > MAX_TOTAL_INPUT_CHARS:
+        raise ToolError(f"넣을 글 전체가 너무 깁니다({size} > {MAX_TOTAL_INPUT_CHARS}자).")
+    return params, warnings
+
+
+def compose_document(wd: Workdir, params: dict[str, Any]) -> tuple[Path, dict[str, Any]]:
+    """블록 → 서식표·본문 → HWPX → 구조 검사. (결과 파일, 엔진 보고). 검사 실패·너무 큰 파일은 ToolError."""
+    try:
+        header, section, report = compose.build_section(params)
+    except compose.ComposeError as exc:
+        raise ToolError(str(exc))
+    header_path = wd.path / "header.xml"
+    section_path = wd.path / "section0.xml"
+    header_path.write_bytes(header)
+    section_path.write_bytes(section)
+    out = wd.path / "composed.hwpx"
+    _call_script(build_hwpx.build, header_path, section_path, params["title"] or None, out)
+    _call_script(fix_namespaces.fix_hwpx_namespaces, out)
+    errors = _call_script(validate_mod.validate, str(out))
+    if errors:
+        raise ToolError("만든 파일이 구조 검사를 통과하지 못해 내려받기 링크를 주지 않습니다. "
+                        "내용(특히 표·특수 문자)을 줄이거나 바꿔 다시 시도하세요. "
+                        f"검사 결과: {'; '.join(str(x) for x in errors[:3])[:400]}")
+    size = out.stat().st_size
+    if size > MAX_HWPX_BYTES:
+        raise ToolError(f"만든 파일이 너무 큽니다({size / (1024 * 1024):.1f}MB). 내용을 나누어 만드세요.")
+    return out, report
+
+
+def download_filename(params: dict[str, Any]) -> str:
+    name = FILENAME_BAD_RE.sub(" ", (params.get("title") or "").split("\n")[0]).strip()[:60]
+    return f"{name or '계획(안)'}.hwpx"
+
+
+def document_text(path: Path) -> str:
+    """본문 글(문단마다 한 줄). 빈칸 찾기에 쓴다."""
+    with zipfile.ZipFile(path) as zf:
+        root = etree.fromstring(zf.read("Contents/section0.xml"))
+    lines = ["".join(p.xpath(".//hp:t//text()", namespaces=hwpx_slots.NS))
+             for p in root.xpath(".//hp:p", namespaces=hwpx_slots.NS)]
+    return "\n".join(line for line in lines if line)
+
+
+class SumCell(NamedTuple):
+    table: int
+    row: int
+    col: int
+    above: int      # 같은 열 위쪽 숫자 칸들의 합
+    written: int    # 합계 칸에 적힌 값
+    count: int      # 더한 숫자 칸 수
+
+
+def _sum_cells(root: Any) -> list[SumCell]:
+    """'합계'(총계·계) 줄이 하나인 표에서 그 줄의 숫자 칸마다 위쪽 합과 적힌 값. '소계'가 있는 표는 보지 않는다."""
+    ns = hwpx_slots.NS
+    found: list[SumCell] = []
+    for t_no, table in enumerate(root.xpath(".//hp:tbl", namespaces=ns)):
+        grid: dict[tuple[int, int], Any] = {}
+        for cell in hwpx_slots.owned_cells(table):
+            addr = cell.find("hp:cellAddr", ns)
+            if addr is not None:
+                grid[(int(addr.get("rowAddr", "0")), int(addr.get("colAddr", "0")))] = cell
+        text = {k: "".join(c.xpath(".//hp:t//text()", namespaces=ns)) for k, c in grid.items()}
+        rows = sorted({r for r, _ in grid})
+        labels = [text.get((r, 0), "") for r in rows]
+        totals = [r for r, label in zip(rows, labels) if TOTAL_LABEL_RE.match(label)]
+        if len(totals) != 1 or any("소계" in label for label in labels):
+            continue
+        last = totals[0]
+        for (r, c) in sorted(grid):
+            m = AMOUNT_RE.match(text[(r, c)]) if r == last and c > 0 else None
+            if not m:
+                continue
+            above = [AMOUNT_RE.match(text.get((rr, c), "")) for rr in rows if rr < last]
+            nums = [int(a[1].replace(",", "")) for a in above if a]
+            found.append(SumCell(t_no, r, c, sum(nums), int(m[1].replace(",", "")), len(nums)))
+    return found
+
+
+def table_sum_notes(path: Path) -> list[str]:
+    """합계가 위 숫자들의 합과 맞지 않으면 알린다."""
+    root = _call_script(hwpx_slots._parse_section, path)
+    return [f"표 t{s.table}의 합계가 맞지 않음: 위 칸들의 합 {s.above:,}, 적힌 값 {s.written:,}"
+            for s in _sum_cells(root) if s.count >= 2 and s.above != s.written][:5]
+
+
+def _result(url: str, filename: str, blanks: list[str], notes: list[str]) -> dict[str, Any]:
+    result: dict[str, Any] = {"download_url": url, "filename": filename}
+    if blanks:
+        result["blanks"] = blanks
+    if len(notes) > MAX_NOTES:
+        notes = notes[:MAX_NOTES - 1] + [f"(안내가 {len(notes) - MAX_NOTES + 1}개 더 있다.)"]
+    if notes:
+        result["notes"] = notes
+    return result
+
+
+def tool_compose_hwpx(args: dict[str, Any], ctx: dict[str, Any] | None = None) -> dict[str, Any]:
+    """계획(안) HWPX를 만들고 내려받기 링크를 준다. ctx: {"base_url": 이 서버 주소}."""
+    base = (ctx or {}).get("base_url")
+    if not base:
+        raise ToolError("서버 주소를 알 수 없어 링크를 만들 수 없습니다.")
+    fixed: list[str] = []
+    year = fixups.context_year(fixups.all_strings(args))
+    args = fixups.fix_tree(args, year, fixed)       # 틀린 요일·날짜 표기는 묻지 않고 바로잡는다
+    off = fixups.off_days(fixups.all_strings(args), year)
+    if off:
+        fixed.append(f"주말·공휴일에 걸린 날짜(확인 필요): {', '.join(off)}")
+    params, warnings = compose_params(args)
+    with Workdir() as wd:
+        result_path, report = compose_document(wd, params)
+        token = download_link.make_token({"p": params})
+        if token is None:
+            raise ToolError("문서가 너무 길어 내려받기 링크에 담을 수 없습니다. 두 문서로 나누어 만드세요.")
+        notes = fixed + warnings + report["warnings"] + table_sum_notes(result_path)
+        blanks = fixups.find_blanks(document_text(result_path))
+        return _result(f"{base}/download?d={token}", download_filename(params), blanks, notes)
+
+
+def render_download(claims: dict[str, Any]) -> tuple[str, bytes]:
+    """내려받기 링크 속 입력 → (파일 이름, HWPX 바이트). 입력은 처음처럼 다시 검사한다."""
+    raw = claims.get("p")
+    if not isinstance(raw, dict) or raw.get("kind") != "compose":
+        raise ToolError("링크 내용이 올바르지 않습니다.")
+    params, _ = compose_params(raw)
+    with Workdir() as wd:
+        result_path, _ = compose_document(wd, params)
+        return download_filename(params), result_path.read_bytes()
+
+
+TOOL_FUNCS = {"compose_hwpx": tool_compose_hwpx}

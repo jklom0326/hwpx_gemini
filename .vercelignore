@@ -1,0 +1,12 @@
+.venv
+.tmp
+.git
+docs
+tests
+tools
+run_local.py
+README.md
+SOURCES.md
+**/__pycache__
+.env*
+.public_check_local.txt

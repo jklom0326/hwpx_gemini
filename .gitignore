@@ -1,0 +1,8 @@
+# 로컬 전용(올리지 않음)
+.tmp/
+.venv/
+venv/
+__pycache__/
+.vercel/
+.env*
+.public_check_local.txt
