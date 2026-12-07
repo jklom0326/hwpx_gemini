@@ -3,7 +3,7 @@
 경로
   POST /mcp/<비밀 값>     JSON-RPC(initialize·ping·tools/list·tools/call). 도구로 들어오는 길은 이것 하나뿐이다.
                           비밀 값이 틀리면 404(있다는 것도 숨김). GET(SSE)·DELETE는 405.
-  GET  /download?d=<토큰>  내려받기 링크(download_link.py). 토큰이 곧 열쇠(암호화·서명, 1일).
+  GET  /download?d=<토큰>  내려받기 링크(download_link.py). 토큰이 곧 열쇠(암호화·서명, 1일). 문서는 file_tools.render_download가 다시 만든다.
   GET  /                  서버가 켜졌는지와 설정이 맞는지만 알려 준다(비밀 값은 알려 주지 않는다).
   그 밖은 404.
   HWPX_MCP_SECRET이 없거나 짧으면 / 를 빼고 모든 요청을 503으로 거부한다(auth.py).
@@ -23,12 +23,12 @@ from http.server import BaseHTTPRequestHandler
 from typing import Any
 from urllib.parse import parse_qs, quote, urlsplit
 
-from mcp_server import auth, download_link, tools
+from mcp_server import auth, download_link, file_tools, tools, xml_safety
 from mcp_server.tool_schemas import SERVER_INSTRUCTIONS, TOOLS
 
 SERVER_NAME = "hwpx-plan-mcp"
 SERVER_VERSION = "0.1.0"
-MAX_BODY_BYTES = 1024 * 1024        # 도구 호출은 글만 싣는다
+MAX_BODY_BYTES = 9 * 1024 * 1024    # base64 파일 두 개(각 3MB → 약 4MB)와 글. Vercel 함수 요청 한도(4.5MB)는 README에 적는다
 SUPPORTED_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 DEFAULT_VERSION = "2025-06-18"
 HOST_RE = re.compile(r"^[A-Za-z0-9.-]{1,253}(:\d{1,5})?$")
@@ -60,7 +60,7 @@ def _log_call(name: str, started: float, outcome: str) -> None:
 
 def _call_tool(params: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
     name = params.get("name")
-    func = tools.TOOL_FUNCS.get(name)
+    func = file_tools.TOOL_FUNCS.get(name)
     if func is None:
         raise KeyError(name)
     args = params.get("arguments") or {}
@@ -174,6 +174,7 @@ class McpHandler(BaseHTTPRequestHandler):
         self._send(404, b'{"error":"not found"}')
 
     def _dispatch(self, method: str) -> None:
+        xml_safety.use_safe_parser()                  # 이 요청 스레드의 lxml 기본 파서: DTD·엔티티·네트워크 끔
         route, key = resolve_route(self.path)
         if route == "none":
             return self._deny()
@@ -213,7 +214,7 @@ class McpHandler(BaseHTTPRequestHandler):
         if claims is None:
             return self._send_text(404, "링크가 만료되었거나 올바르지 않습니다. AI에게 문서를 다시 만들어 달라고 해 주세요.")
         try:
-            filename, data = tools.render_download(claims)
+            filename, data = file_tools.render_download(claims)
         except tools.ToolError as exc:
             return self._send_text(400, f"문서를 만들 수 없습니다: {exc}")
         except Exception as exc:  # 경로·스택은 돌려주지 않는다
@@ -230,6 +231,8 @@ class McpHandler(BaseHTTPRequestHandler):
             if not line.endswith(b"\n"):
                 raise ValueError("bad chunk size line")
             size = int(line.split(b";", 1)[0].strip(), 16)
+            if size < 0:
+                raise ValueError("negative chunk size")
             if size == 0:
                 for _ in range(64):                         # trailer 건너뛰기(줄 수 상한)
                     if self.rfile.readline(8194) in (b"\r\n", b"\n", b""):

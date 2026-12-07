@@ -5,13 +5,15 @@
   - compose가 짠 서식표·본문을 scripts/의 build_hwpx → fix_namespaces로 HWPX로 묶고 validate로 구조를 검사한다.
     검사를 못 통과하면 링크를 주지 않는다. 요청마다 새 임시 폴더에서 서버가 정한 이름의 파일만 쓴다.
   - 결과는 내려받기 링크(download_link.py: 입력을 암호화해 링크에 넣음, 1일)와 빈칸·안내 목록이다.
-  - render_download: 링크를 열면 같은 입력으로 문서를 다시 만든다(입력도 처음처럼 다시 검사).
+  - 링크를 열면 file_tools.render_download가 같은 입력으로 문서를 다시 만든다(입력도 처음처럼 다시 검사).
+  - return_base64가 참이면 파일 자체도 hwpx_base64로 준다(바로 이어서 고치거나 검사할 때).
 
 검증: tests/test_compose.py
 """
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 import sys
@@ -187,6 +189,7 @@ def tool_compose_hwpx(args: dict[str, Any], ctx: dict[str, Any] | None = None) -
     off = fixups.off_days(fixups.all_strings(args), year)
     if off:
         fixed.append(f"주말·공휴일에 걸린 날짜(확인 필요): {', '.join(off)}")
+    want_b64 = bool(args.pop("return_base64", False)) if isinstance(args, dict) else False
     params, warnings = compose_params(args)
     with Workdir() as wd:
         result_path, report = compose_document(wd, params)
@@ -195,18 +198,10 @@ def tool_compose_hwpx(args: dict[str, Any], ctx: dict[str, Any] | None = None) -
             raise ToolError("문서가 너무 길어 내려받기 링크에 담을 수 없습니다. 두 문서로 나누어 만드세요.")
         notes = fixed + warnings + report["warnings"] + table_sum_notes(result_path)
         blanks = fixups.find_blanks(document_text(result_path))
-        return _result(f"{base}/download?d={token}", download_filename(params), blanks, notes)
-
-
-def render_download(claims: dict[str, Any]) -> tuple[str, bytes]:
-    """내려받기 링크 속 입력 → (파일 이름, HWPX 바이트). 입력은 처음처럼 다시 검사한다."""
-    raw = claims.get("p")
-    if not isinstance(raw, dict) or raw.get("kind") != "compose":
-        raise ToolError("링크 내용이 올바르지 않습니다.")
-    params, _ = compose_params(raw)
-    with Workdir() as wd:
-        result_path, _ = compose_document(wd, params)
-        return download_filename(params), result_path.read_bytes()
+        result = _result(f"{base}/download?d={token}", download_filename(params), blanks, notes)
+        if want_b64:
+            result["hwpx_base64"] = base64.b64encode(result_path.read_bytes()).decode("ascii")
+        return result
 
 
 TOOL_FUNCS = {"compose_hwpx": tool_compose_hwpx}

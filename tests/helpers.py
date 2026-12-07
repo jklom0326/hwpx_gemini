@@ -74,6 +74,16 @@ def compose(port: int, args: dict) -> tuple[bool, object]:
     return bool(res.get("isError")) or status != 200, (text if res.get("isError") else json.loads(text or "null"))
 
 
+def call(port: int, name: str, args: dict) -> tuple[bool, object]:
+    """아무 도구나 부른다. (오류인가, 결과 dict 또는 오류 글)."""
+    status, reply = rpc(port, "tools/call", {"name": name, "arguments": args})
+    res = (reply or {}).get("result") or {}
+    text = (res.get("content") or [{}])[0].get("text", "")
+    if status != 200 or not res:
+        return True, f"HTTP {status} {reply}"
+    return bool(res.get("isError")), (text if res.get("isError") else json.loads(text or "null"))
+
+
 def local_path(url: str) -> str:
     """http://127.0.0.1:<port>/download?d=… → /download?d=…"""
     return "/" + url.split("://", 1)[1].split("/", 1)[1]

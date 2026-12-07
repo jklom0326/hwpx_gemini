@@ -225,3 +225,59 @@ def collect_text_budget_profile(hwpx_path: Path) -> dict[str, Any]:
         "budget_unit": "non_whitespace_characters",
         "slots": [asdict(slot) for slot in slots],
     }
+
+
+# 원작 page_guard.py에서 그대로 옮김(편집 결과의 칸 글자 예산 비교).
+def _slots_by_key(profile: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {
+        str(slot.get("key")): slot
+        for slot in profile.get("slots", [])
+        if slot.get("key")
+    }
+
+
+def compare_text_budget_profile(
+    budget_profile: dict[str, Any],
+    output_profile: dict[str, Any],
+    strict_paragraphs: bool = True,
+) -> list[str]:
+    errors: list[str] = []
+    ref_slots = _slots_by_key(budget_profile)
+    out_slots = _slots_by_key(output_profile)
+
+    missing = sorted(set(ref_slots) - set(out_slots))
+    extra = sorted(set(out_slots) - set(ref_slots))
+    if missing:
+        errors.append(f"예산 슬롯 누락: {', '.join(missing[:10])}")
+    if extra:
+        errors.append(f"예산 외 슬롯 추가: {', '.join(extra[:10])}")
+
+    for key, ref in ref_slots.items():
+        out = out_slots.get(key)
+        if out is None:
+            continue
+        if ref.get("kind") != out.get("kind"):
+            errors.append(f"{key} 슬롯 종류 불일치: ref={ref.get('kind')}, out={out.get('kind')}")
+            continue
+
+        max_chars = int(ref.get("max_chars", 0))
+        out_len = int(out.get("text_len_nospace", 0))
+        ref_len = int(ref.get("text_len_nospace", 0))
+        kind = ref.get("kind")
+
+        inside_cell = bool(ref.get("meta", {}).get("inside_cell"))
+        if kind == "paragraph" and inside_cell:
+            continue
+
+        if kind == "paragraph" and strict_paragraphs and ref_len != out_len:
+            errors.append(
+                f"{key} 문단 글자 수 불일치: ref={ref_len}, out={out_len}, "
+                f"text={out.get('text_preview', '')!r}"
+            )
+        elif out_len > max_chars:
+            errors.append(
+                f"{key} 글자 예산 초과: max={max_chars}, out={out_len}, "
+                f"text={out.get('text_preview', '')!r}"
+            )
+
+    return errors

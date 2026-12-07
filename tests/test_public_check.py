@@ -22,6 +22,14 @@ check("email found", public_check.scan_text("x:1", "mail me: " + "kim" + "@" + "
 check("example email allowed", not public_check.scan_text("x:1", "user@example.com", "x.py", []))
 check("clean text passes", not public_check.scan_text("x:1", "한빛중 과학 탐구 발표대회 운영 계획(안)", "x.py", []))
 check("this script's own word list is exempt", not public_check.scan_text("x:1", banned, "tools/public_check.py", []))
+G = next(w for w in public_check.BANNED_WORDS if w.startswith("gon"))      # 낱말을 이 파일에 글자로 쓰지 않는다
+K = next(w for w in public_check.BANNED_WORDS if w.endswith("문"))
+check("option name <G>_lint allowed", not public_check.scan_text("x:1", f'"{G}_lint": true', "README.md", []))
+check("bare <G> still caught", public_check.scan_text("x:1", f'template="{G}"', "README.md", []))
+check("<G> next to the option name still caught", public_check.scan_text("x:1", f"{G}_lint {G}", "README.md", []))
+check("<K> allowed only in the upstream lint script",
+      not public_check.scan_text("x:1", f"{K} x", f"scripts/{G}_lint.py", [])
+      and public_check.scan_text("x:1", f"{K} x", "README.md", []))
 
 buf = io.StringIO()
 with contextlib.redirect_stdout(buf):

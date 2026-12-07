@@ -16,11 +16,12 @@ status, reply = rpc(port, "initialize", {"protocolVersion": "2025-06-18"})
 check("initialize", status == 200 and reply["result"]["serverInfo"]["name"] == "hwpx-plan-mcp", str(reply))
 status, reply = rpc(port, "tools/list")
 names = [t["name"] for t in reply["result"]["tools"]]
-check("tools/list: exactly compose_hwpx", names == ["compose_hwpx"], str(names))
+check("tools/list: the five tools", names == ["compose_hwpx", "read_hwpx", "slots_hwpx", "edit_hwpx", "check_hwpx"],
+      str(names))
 status, reply = rpc(port, "ping")
 check("ping", status == 200 and reply["result"] == {})
-status, reply = rpc(port, "tools/call", {"name": "read_hwpx", "arguments": {}})
-check("removed tools are unknown", reply.get("error", {}).get("code") == -32602, str(reply))
+status, reply = rpc(port, "tools/call", {"name": "create_hwpx", "arguments": {}})
+check("unknown tool (old create_hwpx) → -32602", reply.get("error", {}).get("code") == -32602, str(reply))
 
 err, res = compose(port, SCIENCE_FAIR)
 check("compose: ok", not err and res["download_url"].startswith(f"http://127.0.0.1:{port}/download?d="), str(res)[:300])

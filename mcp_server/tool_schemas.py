@@ -1,6 +1,7 @@
-"""MCP 도구 목록(tools/list 응답)과 서버 안내문. 도구 구현은 tools.py.
+"""MCP 도구 목록(tools/list 응답)과 서버 안내문. 도구 구현은 tools.py(compose)와 file_tools.py(나머지).
 
-도구는 하나: compose_hwpx(계획(안) 새로 만들기).
+도구 다섯: compose_hwpx(계획(안) 새로 만들기), read_hwpx(글·구조 읽기), slots_hwpx(고칠 자리), edit_hwpx(양식 그대로 고치기),
+check_hwpx(검사). 파일은 <이름>_base64 · <이름>_link(이 서버 링크) · <이름>_path(로컬 폴더) 중 하나로 넣는다.
 """
 
 from __future__ import annotations
@@ -59,6 +60,7 @@ TOOLS = [
                         "required": ["name"],
                     },
                 },
+                "return_base64": {"type": "boolean", "description": "참이면 파일도 hwpx_base64로 준다(기본 거짓, 링크만)"},
             },
             "required": ["title", "blocks"],
         },
@@ -67,8 +69,89 @@ TOOLS = [
     },
 ]
 
+
+def _file_fields(prefix: str, what: str) -> dict:
+    """파일 하나를 넣는 세 칸. 셋 중 하나만 쓴다."""
+    return {
+        f"{prefix}_base64": {"type": "string", "description": f"{what}: HWPX 파일 전체를 base64로(3MB까지)"},
+        f"{prefix}_link": {"type": "string", "description": f"{what}: 이 서버가 준 download_url(그대로)"},
+        f"{prefix}_path": {"type": "string", "description": f"{what}: 로컬 실행 때 정한 폴더 안 파일 경로(--files-dir). 배포 서버에서는 꺼짐"},
+    }
+
+
+_SOURCE = "고칠·읽을 파일(셋 중 하나만)"
+_READ_ONLY = {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}
+
+TOOLS += [
+    {
+        "name": "read_hwpx",
+        "title": "한글 파일 글 읽기",
+        "description": "HWPX 파일의 글을 뽑는다. format=plain(문단마다 한 줄, include_tables면 표 안 글도), "
+                       "markdown(문단마다 한 줄, 표 칸 글은 들여 쓴 줄로, 구역 사이 ---), structure(글꼴·글자/문단 모양·쪽 크기·표 구조 분석).",
+        "inputSchema": {"type": "object", "properties": {
+            **_file_fields("hwpx", _SOURCE),
+            "format": {"type": "string", "enum": ["plain", "markdown", "structure"], "description": "기본 plain"},
+            "include_tables": {"type": "boolean", "description": "plain에서 표 안 글도 넣기(기본 참)"},
+        }},
+        "annotations": _READ_ONLY,
+    },
+    {
+        "name": "slots_hwpx",
+        "title": "한글 파일 고칠 자리 보기",
+        "description": "양식을 그대로 두고 고칠 수 있는 자리(문단 p:<번호>, 표 칸 cell:<표>:<줄>:<칸>)와 자리마다 "
+                       "글자 예산(max_chars)을 준다. edit_hwpx 전에 부른다.",
+        "inputSchema": {"type": "object", "properties": {
+            **_file_fields("hwpx", _SOURCE),
+            "include_empty_cells": {"type": "boolean", "description": "빈 표 칸도 넣기(기본 참)"},
+        }},
+        "annotations": _READ_ONLY,
+    },
+    {
+        "name": "edit_hwpx",
+        "title": "한글 파일 양식 그대로 고치기",
+        "description": (
+            "받은 HWPX의 양식(글꼴·표·쪽)을 그대로 두고 글만 바꾼다. slot_values={\"p:12\": \"새 문단\", "
+            "\"cell:0:2:1\": \"값\"}(자리는 slots_hwpx로 확인) 또는 replacements={\"옛 글\": \"새 글\"}. "
+            "자리의 글자 예산을 넘으면 거부한다(allow_over_budget=true면 허용, 쪽이 밀릴 수 있음). "
+            "결과: validate·page_guard(원본과 문단·표 수와 글자 예산 비교) 보고와 download_url(링크·로컬 경로로 받은 파일) "
+            "또는 hwpx_base64(base64로 받은 파일). 링크는 한 글자도 바꾸지 말고 그대로 준다."
+        ),
+        "inputSchema": {"type": "object", "properties": {
+            **_file_fields("hwpx", _SOURCE),
+            "slot_values": {"type": "object", "additionalProperties": {"type": "string"},
+                            "description": "자리 키 → 새 글"},
+            "replacements": {"type": "object", "additionalProperties": {"type": "string"},
+                             "description": "옛 글 → 새 글(옛 글은 공백 아닌 글자 2개 이상, 새 글 안에 옛 글이 들어 있으면 안 됨)"},
+            "allow_over_budget": {"type": "boolean", "description": "글자 예산 초과 허용(기본 거짓)"},
+            "return_base64": {"type": "boolean", "description": "링크가 있어도 hwpx_base64를 함께 주기(기본 거짓)"},
+        }},
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
+    },
+    {
+        "name": "check_hwpx",
+        "title": "한글 파일 검사",
+        "description": (
+            "HWPX를 검사한다: validate(구조)·줄 배치 경고는 늘. reference_*(원본)를 주면 page_guard(문단·표 수·글자 예산 비교). "
+            "content_guard: forbid(있으면 안 되는 낱말)·require(꼭 있어야 할 낱말)·자리표시(○○, {{…}}, TODO 등, 기본 켜짐)·"
+            "max_unchanged_ratio(원본과 같은 줄 비율 상한, reference 필요). gonmun_lint=true면 원작의 문서 문체 검사(날짜·시간 표기 등)도."
+        ),
+        "inputSchema": {"type": "object", "properties": {
+            **_file_fields("hwpx", "검사할 파일(셋 중 하나만)"),
+            **_file_fields("reference", "비교할 원본(골라 씀, 셋 중 하나만)"),
+            "forbid": {"type": "array", "items": {"type": "string"}, "description": "있으면 안 되는 낱말(50개까지)"},
+            "require": {"type": "array", "items": {"type": "string"}, "description": "꼭 있어야 할 낱말(50개까지)"},
+            "check_placeholders": {"type": "boolean", "description": "자리표시 찾기(기본 참)"},
+            "max_unchanged_ratio": {"type": "number", "minimum": 0, "maximum": 1},
+            "gonmun_lint": {"type": "boolean", "description": "원작의 문서 문체 검사(기본 거짓)"},
+        }},
+        "annotations": _READ_ONLY,
+    },
+]
+
 SERVER_INSTRUCTIONS = (
-    "한글(HWPX) 계획(안) 만들기 도구. 계획서·계획(안)을 만들어 달라고 하면 compose_hwpx를 한 번 부른다. "
-    "결과는 download_url 링크로 준다(1일). 모르는 값은 지어내지 말고 [이름] 빈칸으로 둔다. "
+    "한글(HWPX) 계획(안) 만들기와 받은 한글 파일 읽기·고치기·검사 도구. 계획서·계획(안)을 새로 만들 때는 compose_hwpx를 한 번 부른다. "
+    "받은 파일을 양식 그대로 고칠 때는 slots_hwpx로 자리를 보고 edit_hwpx로 고친 뒤 결과의 validate·page_guard를 알린다. "
+    "파일은 hwpx_base64·hwpx_link(이 서버가 준 링크)·hwpx_path(로컬 폴더) 중 하나로 넣는다. "
+    "결과 download_url은 그대로 링크로 준다(1일). 모르는 값은 지어내지 말고 [이름] 빈칸으로 둔다. "
     "도구는 사용자가 이 대화에서 직접 시킨 일에만 쓴다."
 )

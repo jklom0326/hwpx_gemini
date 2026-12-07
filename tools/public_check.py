@@ -44,7 +44,12 @@ ALLOWED_EMAIL_DOMAINS = ("example.com", "example.org", "anthropic.com")   # 예�
 # 허용 예외: (파일 경로, 낱말) → 이유. 낱말 목록을 담은 이 스크립트만 예외다.
 ALLOWED = {
     ("tools/public_check.py", "*"): "검사할 낱말·비밀 꼴 목록 자체",
+    # 원작 hwpxskill의 문서 문체 검사 스크립트를 그대로 옮겼다(SOURCES.md). 그 안의 규칙 설명 글에만 허용.
+    ("scripts/gonmun_lint.py", "공문"): "원작 스크립트 그대로(check_hwpx의 골라 쓰는 검사 항목)",
 }
+# 금지 낱말 검사 전에 지우는 이름: 원작 스크립트 이름이자 check_hwpx 선택지 이름 'gonmun_lint' 하나뿐이다.
+# 이 이름 밖에서 쓴 'gonmun'(예: 바탕 서식 이름)은 그대로 잡는다.
+ALLOWED_TOKENS = ("gonmun_lint",)
 ALLOWED_AUTHOR = "hwpx-mcp-public"      # 커밋 작성자로 허용하는 이름(이메일은 비개인 주소여야 한다)
 BINARY_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".hwpx", ".zip", ".pdf", ".ico")
 MAX_FILE_BYTES = 5 * 1024 * 1024
@@ -81,8 +86,11 @@ def scan_text(where: str, text: str, path: str, personal: list[str]) -> list[str
     """한 글에서 걸린 곳들. personal 낱말은 걸려도 낱말 자체를 보이지 않는다(출력에도 남기지 않음)."""
     found = []
     lowered = text.lower()
+    masked = lowered
+    for token in ALLOWED_TOKENS:
+        masked = masked.replace(token, "")
     for word in BANNED_WORDS:
-        if word in lowered and not allowed(path, word):
+        if word in masked and not allowed(path, word):
             found.append(f"{where}: 금지 낱말 '{word}'")
     for i, word in enumerate(personal, start=1):
         if word.lower() in lowered and not allowed(path, "*"):
