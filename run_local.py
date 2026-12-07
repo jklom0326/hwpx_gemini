@@ -13,8 +13,12 @@ from __future__ import annotations
 import argparse
 import secrets
 import sys
-from http.server import ThreadingHTTPServer
-from pathlib import Path
+
+if sys.version_info < (3, 11):      # 정규식 문법(소유 수량자)이 3.11부터 된다
+    sys.exit(f"Python 3.11 이상이 필요합니다(지금 {sys.version.split()[0]}). python.org에서 새로 설치하세요.")
+
+from http.server import ThreadingHTTPServer  # noqa: E402
+from pathlib import Path  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))

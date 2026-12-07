@@ -18,6 +18,11 @@
 
 ## 라운드
 - R1 구현(15:53~): 부서장이 서버·비밀 값·내려받기·시험·문서를 쓰고, Codex(workspace-write)가 모양 엔진(compose.py)에서 계획(안) 외 문서 꼴을 들어냄(1,966→1,491줄). 엔진 출력이 들어내기 전과 바이트 단위로 같은지 골든 해시(예시 5개 + Codex 추가 36개)로 확인 → SAME. 배운 것: 남의 엔진을 줄일 때는 줄이기 전 출력 해시를 먼저 떠 두면 "동작 그대로"가 명령 하나로 판정된다.
+  - 코드 검사: `tests/run_all.py` → ALL PASSED(compose 23 · public_check 8 · security 40 · server 18). `tools/public_check.py --local …` → 0건, 작성자 한 줄(`hwpx-mcp-public`). 커밋 e02a82a.
+  - 새로 받은 사람 흉내(`docs/fresh_clone_check.md`): README 5단계·명령 8개로 validate PASS, 한글 COM 1쪽 그림에 제목 보임. 커밋 94cce1a.
+  - 스스로 찾아 고침: README "Python 3.10 이상" → 정규식 소유 수량자(`*+`) 때문에 3.11 이상. `run_local.py`에 판 확인 추가.
+  - 검수: astra(gpt-6-astra, read-only) 기준 A~D 요청 → 차단(실패 1·미실행 3). A 실패: README 3·5단계에 macOS·리눅스 명령이 없어 그쪽 사용자가 막힘(근거 README:40·53). B·C·D 통과, 완료 기준 4 통과. 완료 기준 1·2·3 미실행: 읽기 전용 샌드박스에 임시 폴더가 없어 시험·clone을 못 돌림(`No usable temporary directory found`) — 제품 결함이 아니라 검수 환경 한계. 북극성: 아니오(macOS·리눅스 길이 끊김).
+- R2 고침: README 모든 단계에 macOS·리눅스 명령. 같은 지적이 다시 나오지 않게 `tests/test_readme.py`(Windows 명령마다 `.venv/bin/` 짝, 명령이 가리키는 파일 존재) 추가 — 고치기 전 README(HEAD)로 돌리면 짝 없는 명령 3개를 잡고, 고친 뒤 0개. 재검수에는 부서장이 돌린 시험·검사 출력 파일을 같이 준다(검수 쪽은 시험을 돌릴 수 없으므로).
 
 ## 결정
 - 읽기·고치기 도구(read_hwpx·edit_hwpx)와 올리기 링크는 뺀다 · 왜: 사용자 파일을 받으려면 올리기 화면과 보관소(외부 서비스)가 있어야 하고, 이것 없이 되는 방법이 없다 · 되돌리기: 원본 운영본에서 도구 3개와 보관소를 다시 가져옴.

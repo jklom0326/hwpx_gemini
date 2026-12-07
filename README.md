@@ -14,7 +14,7 @@ AI에게 말로 부탁하면 **한글(HWPX) 계획(안) 파일**을 만들어 �
 
 | 무엇 | 언제 | 어디서 |
 |---|---|---|
-| Python 3.10 이상 | 로컬 실행 | [python.org](https://www.python.org/downloads/) (Windows는 설치 첫 화면에서 "Add python.exe to PATH" 체크) |
+| Python 3.11 이상 | 로컬 실행 | [python.org](https://www.python.org/downloads/) (Windows는 설치 첫 화면에서 "Add python.exe to PATH" 체크) |
 | 이 저장소 | 늘 | 아래 1단계(git) 또는 GitHub 화면의 **Code → Download ZIP** 뒤 압축 풀기 |
 | GitHub·Vercel 계정(무료) | 자기 Vercel에 배포할 때 | [github.com](https://github.com), [vercel.com](https://vercel.com) |
 | MCP를 붙일 수 있는 AI 앱 | 쓸 때 | 아래 "AI 앱에 연결" |
@@ -22,13 +22,14 @@ AI에게 말로 부탁하면 **한글(HWPX) 계획(안) 파일**을 만들어 �
 
 ## 로컬 실행 (내 컴퓨터에서)
 
-명령은 **Windows PowerShell** 기준입니다. macOS·리눅스는 각 단계 아래 줄을 쓰세요.
+명령은 **Windows PowerShell** 기준이고, 단계마다 아래에 **macOS·리눅스(터미널)** 명령을 따로 적었습니다.
 
-1. 저장소를 받고 그 폴더로 들어갑니다(ZIP으로 받았으면 압축 푼 폴더에서 PowerShell을 엽니다).
+1. 저장소를 받고 그 폴더로 들어갑니다(ZIP으로 받았으면 압축 푼 폴더에서 PowerShell이나 터미널을 엽니다).
    ```powershell
    git clone <이 저장소 주소> hwpx-plan-mcp
    cd hwpx-plan-mcp
    ```
+   macOS·리눅스: 같은 두 줄을 터미널에서 칩니다.
 2. 이 폴더 전용 파이썬 환경을 만들고 필요한 것(lxml 하나)을 설치합니다.
    ```powershell
    py -3 -m venv .venv
@@ -39,6 +40,7 @@ AI에게 말로 부탁하면 **한글(HWPX) 계획(안) 파일**을 만들어 �
    ```powershell
    .venv\Scripts\python run_local.py --new-secret
    ```
+   macOS·리눅스: `.venv/bin/python run_local.py --new-secret`
 4. 비밀 값을 이 창에 넣고 서버를 켭니다. `<비밀 값>` 자리에 3단계 값을 붙여 넣습니다.
    ```powershell
    $env:HWPX_MCP_SECRET = "<비밀 값>"
@@ -48,10 +50,11 @@ AI에게 말로 부탁하면 **한글(HWPX) 계획(안) 파일**을 만들어 �
 
    `켜졌습니다. AI 앱에 붙일 주소: http://127.0.0.1:8000/mcp/...`가 보이면 됩니다. 이 창은 켜 둡니다(끄기: Ctrl+C).
    비밀 값이 없거나 32자보다 짧으면 서버가 켜지지 않습니다.
-5. (확인) **새 PowerShell 창**을 열어 같은 폴더로 간 뒤, 4단계에 나온 주소로 예시 계획(안)을 하나 만들어 봅니다.
+5. (확인) **새 PowerShell(터미널) 창**을 열어 같은 폴더로 간 뒤, 4단계에 나온 주소로 예시 계획(안)을 하나 만들어 봅니다.
    ```powershell
    .venv\Scripts\python tools\try_plan.py http://127.0.0.1:8000/mcp/<비밀 값>
    ```
+   macOS·리눅스: `.venv/bin/python tools/try_plan.py http://127.0.0.1:8000/mcp/<비밀 값>`
    `4. validate PASS`가 나오고 폴더에 `한빛중 과학 탐구 발표대회 운영 계획(안).hwpx`가 생깁니다. 한글로 열어 보세요.
 
 로컬 서버는 **같은 컴퓨터의 앱**(Claude Code, Gemini CLI 등)만 붙일 수 있습니다. 웹에서 쓰는 채팅 앱(claude.ai 등)은
@@ -71,7 +74,8 @@ Vercel 무료(Hobby) 요금제는 개인·비영리 용도입니다. 돈이 드�
    `HWPX 계획(안) MCP 서버가 켜져 있습니다.`가 보이면 됩니다. `설정이 필요합니다`가 보이면 3단계의 비밀 값을 확인하고
    **Deployments → 맨 위 배포의 ⋯ → Redeploy**를 누릅니다(환경 변수는 다시 배포해야 반영됩니다).
 5. AI 앱에 붙일 주소는 `https://내프로젝트.vercel.app/mcp/<비밀 값>`입니다.
-   확인: 내 컴퓨터에서 `.venv\Scripts\python tools\try_plan.py https://내프로젝트.vercel.app/mcp/<비밀 값>`
+   확인(로컬 실행 1~2단계를 해 둔 폴더에서): `.venv\Scripts\python tools\try_plan.py https://내프로젝트.vercel.app/mcp/<비밀 값>`
+   (macOS·리눅스: `.venv/bin/python tools/try_plan.py https://내프로젝트.vercel.app/mcp/<비밀 값>`)
 
 ## AI 앱에 연결
 
@@ -120,8 +124,9 @@ AI가 링크를 주면 눌러서 내려받습니다. 말하지 않은 날짜·�
 ```powershell
 .venv\Scripts\python tests\run_all.py
 ```
+macOS·리눅스: `.venv/bin/python tests/run_all.py`
 `ALL PASSED`가 나오면 됩니다. 계획(안) 만들기·HWPX 구조 검사(validate PASS), MCP 요청 흐름, 비밀 값·내려받기 링크 보안을 봅니다.
-공개 저장소에 올리기 전에는 `.venv\Scripts\python tools\public_check.py`로 비밀·개인정보 꼴 문자열이 없는지 봅니다.
+공개 저장소에 올리기 전에는 `.venv\Scripts\python tools\public_check.py`(macOS·리눅스: `.venv/bin/python tools/public_check.py`)로 비밀·개인정보 꼴 문자열이 없는지 봅니다.
 
 ## 파일 구성
 
