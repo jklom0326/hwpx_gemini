@@ -6,9 +6,10 @@
   --files-dir를 주면 그 폴더 안 HWPX만 도구가 hwpx_path로 읽을 수 있다(읽기만, 폴더 밖·'..'·링크는 거절).
   기본 주소는 /mcp/<비밀 값>, HWPX_MCP_OPEN=1이면 /mcp만 쓴다(주소를 알면 누구나 쓸 수 있음).
   두 모드 모두 비밀 값이 없거나 짧으면, 또는 HWPX_MCP_OPEN 값이 틀리면 뜨지 않고 끝난다(종료 코드 2).
+  열린 주소(HWPX_MCP_OPEN=1)와 로컬 파일 폴더(--files-dir 또는 HWPX_FILES_DIR)는 함께 켤 수 없다.
   기본으로 이 컴퓨터(127.0.0.1)에서만 받는다.
 
-검증: py -3 tests/test_security.py; py -3 tests/test_open_address.py
+검증: py -3 tests/test_security.py; py -3 tests/test_open_address.py; py -3 tests/test_open_files_dir.py
 """
 
 from __future__ import annotations
@@ -55,6 +56,11 @@ def main() -> int:
     if why:
         print(f"시작하지 않습니다: {why}", file=sys.stderr)
         print("HWPX_MCP_OPEN을 1 또는 0으로 고친 뒤 다시 실행하세요.", file=sys.stderr)
+        return 2
+    if auth.open_address() and (opts.files_dir or os.environ.get(inputs.FILES_DIR_ENV, "").strip()):
+        print("시작하지 않습니다: 열린 주소(HWPX_MCP_OPEN=1)와 로컬 파일 폴더(--files-dir)는 함께 켤 수 없습니다(다른 웹 페이지가 그 폴더 파일을 읽을 수 있음).",
+              file=sys.stderr)
+        print("둘 중 하나를 끄고 다시 실행하세요. 폴더를 쓰려면 HWPX_MCP_OPEN을 지우거나 0으로 두세요.", file=sys.stderr)
         return 2
     if opts.files_dir:
         if not Path(opts.files_dir).is_dir():
