@@ -28,7 +28,7 @@ from urllib.parse import quote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from mcp_server import auth, blob_store, download_link  # noqa: E402
+from mcp_server import auth, blob_store, download_link, inputs  # noqa: E402
 from mcp_server.protocol import McpHandler  # noqa: E402
 
 TIMEOUT = 120
@@ -318,6 +318,7 @@ def execute(opts):
     with ExitStack() as stack:
         stack.enter_context(patch.dict(os.environ, {auth.ENV_NAME: secrets.token_urlsafe(32),
                             download_link.TTL_ENV: "60", "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}))
+        os.environ.pop(inputs.FILES_DIR_ENV, None)      # 열린 모드여도 로컬 폴더 읽기는 켜지 않는다(run_local.py와 같은 규칙)
         work = stack.enter_context(tempfile.TemporaryDirectory(prefix="work-", dir=opts.out))
         stack.enter_context(patch.object(tempfile, "tempdir", work))
         for name in ("enabled", "put", "get", "delete"):

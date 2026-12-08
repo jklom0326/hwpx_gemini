@@ -103,7 +103,7 @@ with tempfile.TemporaryDirectory(dir=ROOT, prefix="test-open-files-") as folder:
     folder_args = ["--files-dir", folder]
     check_refused("open + --files-dir", child_env("1"), folder_args, inspect_output=True)
     check_refused("open + HWPX_FILES_DIR", child_env("1", folder), [])
-    check_starts("open without a folder starts", child_env("1"), [], ("켜졌습니다", "/mcp"))
+    check_starts("open without a folder starts", child_env("1"), [], ("켜졌습니다", "/mcp\n"))   # 주소가 /mcp로 끝남(/mcp/<값> 아님)
     check_starts("key mode + --files-dir starts", child_env(), folder_args,
                  ("읽을 수 있는 폴더", "켜졌습니다"))
     check_starts("HWPX_MCP_OPEN=0 + --files-dir starts", child_env("0"), folder_args,
