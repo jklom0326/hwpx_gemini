@@ -1,0 +1,116 @@
+{
+ "measured_on": "2026-12-07",
+ "source": "vercel metrics(관측 지표) User-Agent별 합계. 운영 서버 1개, Hobby와 같은 함수 설정(메모리 2GB, iad1)",
+ "gemini_session": {
+  "note": "Gemini 웹 앱 대화 1개: 연결(여러 번 다시 연결) + compose_hwpx 1번, 내려받기 없음",
+  "requests": 41,
+  "invocations": 34,
+  "cpu_ms": 380,
+  "duration_ms": 215,
+  "prov_mem_mb_avg": 2048,
+  "fdt_total_bytes": 81088,
+  "fot_total_bytes": 43381
+ },
+ "browser_downloads": [
+  {
+   "note": "짧은 링크를 브라우저로 누름 1번",
+   "requests": 1,
+   "invocations": 1,
+   "cpu_ms": 40,
+   "duration_ms": 132,
+   "prov_mem_mb_avg": 2048,
+   "fdt_total_bytes": 13670,
+   "fot_total_bytes": 12739
+  },
+  {
+   "note": "짧은 링크를 브라우저로 누름 1번",
+   "requests": 1,
+   "invocations": 1,
+   "cpu_ms": 40,
+   "duration_ms": 123,
+   "prov_mem_mb_avg": 2048,
+   "fdt_total_bytes": 13035,
+   "fot_total_bytes": 12213
+  }
+ ],
+ "gemini_session_2": [
+  {
+   "note": "두 번째 Gemini 대화(확인용)",
+   "requests": 13,
+   "invocations": 13,
+   "cpu_ms": 180,
+   "duration_ms": 567,
+   "prov_mem_mb_avg": 2048,
+   "fdt_total_bytes": 35434,
+   "fot_total_bytes": 26098
+  }
+ ],
+ "probe_runs": [
+  {
+   "kind": "full",
+   "requests": 9,
+   "invocations": 9,
+   "cpu_ms": 340,
+   "duration_ms": 1019,
+   "prov_mem_mb_avg": 2048,
+   "fdt_total_bytes": 64023,
+   "fot_total_bytes": 37516
+  },
+  {
+   "kind": "full",
+   "requests": 9,
+   "invocations": 9,
+   "cpu_ms": 330,
+   "duration_ms": 1092,
+   "prov_mem_mb_avg": 2048,
+   "fdt_total_bytes": 64023,
+   "fot_total_bytes": 37515
+  },
+  {
+   "kind": "full",
+   "requests": 9,
+   "invocations": 9,
+   "cpu_ms": 340,
+   "duration_ms": 898,
+   "prov_mem_mb_avg": 2048,
+   "fdt_total_bytes": 64024,
+   "fot_total_bytes": 37515
+  },
+  {
+   "kind": "taste",
+   "requests": 5,
+   "invocations": 5,
+   "cpu_ms": 100,
+   "duration_ms": 320,
+   "prov_mem_mb_avg": 2048,
+   "fdt_total_bytes": 30908,
+   "fot_total_bytes": 20210
+  },
+  {
+   "kind": "taste",
+   "requests": 5,
+   "invocations": 5,
+   "cpu_ms": 100,
+   "duration_ms": 275,
+   "prov_mem_mb_avg": 2048,
+   "fdt_total_bytes": 30908,
+   "fot_total_bytes": 20217
+  },
+  {
+   "kind": "taste",
+   "requests": 5,
+   "invocations": 5,
+   "cpu_ms": 110,
+   "duration_ms": 316,
+   "prov_mem_mb_avg": 2048,
+   "fdt_total_bytes": 30912,
+   "fot_total_bytes": 20210
+  }
+ ],
+ "billed_per_invocation": {
+  "note": "vercel billing usage(이 서버 프로젝트, 이번 주기) ÷ 함수 호출 수",
+  "invocations": 97.7,
+  "cpu_hours": 7.020278498244594e-06,
+  "mem_gb_hours": 2.4453114167882838e-05
+ }
+}

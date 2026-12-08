@@ -3,14 +3,17 @@
 경로
   POST /mcp/<비밀 값>     JSON-RPC(initialize·ping·tools/list·tools/call). 도구로 들어오는 길은 이것 하나뿐이다.
                           비밀 값이 틀리면 404(있다는 것도 숨김). GET(SSE)·DELETE는 405.
-  GET  /download?d=<토큰>  내려받기 링크(download_link.py). 토큰이 곧 열쇠(암호화·서명, 1일). 문서는 file_tools.render_download가 다시 만든다.
+  GET  /download?d=<토큰>  내려받기 링크(download_link.py). 토큰이 곧 열쇠(암호화·서명, 기본 1일·HWPX_LINK_TTL_MINUTES로 바꿈). 문서는 file_tools.render_download가 다시 만든다.
+  GET  /d/<이름>          짧은 내려받기 링크(보관소가 켜진 서버만). 이름으로 보관소에서 토큰을 꺼내 위와 똑같이 검사·처리한다.
+  GET/POST /upload?u=…   선택 보관소가 켜진 서버에서 한글 파일 올리기(upload_http.py).
   GET  /                  서버가 켜졌는지와 설정이 맞는지만 알려 준다(비밀 값은 알려 주지 않는다).
   그 밖은 404.
-  HWPX_MCP_SECRET이 없거나 짧으면 / 를 빼고 모든 요청을 503으로 거부한다(auth.py).
-  Vercel은 vercel.json rewrite로 /api/mcp?r=<이름>&k=<비밀 값>을 주고, 로컬(serve.py)은 원래 경로가 온다. 둘 다 받는다.
+  HWPX_MCP_SECRET이 없거나 짧으면, 또는 HWPX_LINK_TTL_MINUTES가 틀리면 / 를 빼고 모든 요청을 503으로 거부한다
+  (auth.py, download_link.ttl_problem). / 는 무엇이 틀렸는지 알려 준다.
+  Vercel은 vercel.json rewrite로 /api/mcp?r=<이름>&k=<비밀 값>(짧은 링크는 &n=<이름>)을 주고, 로컬(serve.py)은 원래 경로가 온다. 둘 다 받는다.
   로그에는 도구 이름·걸린 시간·성공 여부만 남긴다(요청 경로에는 비밀 값과 링크 토큰이 있어 남기지 않는다).
 
-검증: tests/test_server.py, tests/test_security.py
+검증: py -3 tests/test_server.py; py -3 tests/test_security.py; py -3 tests/test_upload.py
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ from http.server import BaseHTTPRequestHandler
 from typing import Any
 from urllib.parse import parse_qs, quote, urlsplit
 
-from mcp_server import auth, download_link, file_tools, tools, xml_safety
+from mcp_server import auth, download_link, file_tools, tools, upload_http, xml_safety
 from mcp_server.tool_schemas import SERVER_INSTRUCTIONS, TOOLS
 
 SERVER_NAME = "hwpx_gemini"
@@ -33,9 +36,11 @@ SUPPORTED_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 DEFAULT_VERSION = "2025-06-18"
 HOST_RE = re.compile(r"^[A-Za-z0-9.-]{1,253}(:\d{1,5})?$")
 LOCAL_HOSTS = ("localhost", "127.0.0.1")
-ROUTES = ("home", "mcp", "download")
+ROUTES = ("home", "mcp", "download", "short", "upload")
 MCP_PATH_RE = re.compile(r"^/mcp/([^/]{1,200})/?$")
+SHORT_PATH_RE = re.compile(r"^/d/([^/]{1,100})/?$")
 SOCKET_TIMEOUT = 30
+DRAIN_MAX_BYTES = 64 * 1024         # 거부할 요청의 본문을 이만큼까지는 읽어 버린다(연결 끊김 막기)
 
 
 # ---------------------------------------------------------------- JSON-RPC
@@ -113,7 +118,7 @@ def handle_message(msg: Any, ctx: dict[str, Any]) -> dict[str, Any] | None:
 # ---------------------------------------------------------------- HTTP
 
 def resolve_route(raw_path: str) -> tuple[str, str | None]:
-    """요청이 갈 곳(ROUTES 중 하나 또는 'none')과 주소 속 비밀 값(mcp일 때만)."""
+    """요청이 갈 곳(ROUTES 중 하나 또는 'none')과 주소 속 값(mcp는 비밀 값, short는 짧은 링크 이름)."""
     parts = urlsplit(raw_path)
     path = parts.path
     if path == "/":
@@ -123,11 +128,17 @@ def resolve_route(raw_path: str) -> tuple[str, str | None]:
         return "mcp", m.group(1)
     if path.rstrip("/") == "/download":
         return "download", None
+    if path.rstrip("/") == "/upload":
+        return "upload", None
+    m = SHORT_PATH_RE.match(path)
+    if m:
+        return "short", m.group(1)
     if path.rstrip("/") == "/api/mcp":          # Vercel rewrite
         query = parse_qs(parts.query)
         named = query.get("r", [""])[0]
         if named in ROUTES:
-            return named, (query.get("k", [""])[0] or None) if named == "mcp" else None
+            field = {"mcp": "k", "short": "n"}.get(named)
+            return named, (query.get(field, [""])[0] or None) if field else None
     return "none", None
 
 
@@ -147,8 +158,31 @@ class McpHandler(BaseHTTPRequestHandler):
         # 기본 로그는 요청 줄(비밀 값·링크 토큰이 든 경로)을 찍는다. 아무것도 남기지 않는다.
         return
 
+    def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
+        # 기본 처리기가 모르는 메서드도 /upload에서는 동일한 설정 검사와 405 응답을 거친다.
+        if code == 501 and resolve_route(self.path)[0] == "upload":
+            return self._dispatch(self.command)
+        super().send_error(code, message, explain)
+
+    def _drain_unread_body(self) -> None:
+        """본문을 읽지 않고 응답(거부·503·405)하면 Windows는 남은 본문 때문에 연결을 끊어(RST) 응답을 잃는다.
+        Content-Length가 DRAIN_MAX_BYTES 안이면 읽어 버리고, 더 크거나 길이를 모르면 응답 뒤 연결을 닫는다."""
+        if getattr(self, "_body_read", False):
+            return
+        self._body_read = True
+        length = self.headers.get("Content-Length") if self.headers else None
+        if length is None or length == "0":
+            if self.headers and self.headers.get("Transfer-Encoding"):
+                self.close_connection = True
+            return
+        if length.isdigit() and int(length) <= DRAIN_MAX_BYTES:
+            self.rfile.read(int(length))
+        else:
+            self.close_connection = True
+
     def _send(self, status: int, body: bytes = b"", content_type: str = "application/json",
               extra: dict[str, str] | None = None) -> None:
+        self._drain_unread_body()
         self.send_response(status)
         headers = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex", "X-Content-Type-Options": "nosniff",
                    "Referrer-Policy": "no-referrer"}
@@ -175,15 +209,18 @@ class McpHandler(BaseHTTPRequestHandler):
 
     def _dispatch(self, method: str) -> None:
         xml_safety.use_safe_parser()                  # 이 요청 스레드의 lxml 기본 파서: DTD·엔티티·네트워크 끔
+        self._body_read = False                       # 같은 연결의 다음 요청마다 새로
         route, key = resolve_route(self.path)
         if route == "none":
             return self._deny()
         if route == "home":
             return self._home(method)
-        if auth.secret() is None:                     # 비밀 값이 없으면 열린 채로 일하지 않는다
+        if auth.secret() is None or download_link.ttl_minutes() is None:   # 설정이 틀리면 열린 채로 일하지 않는다
             return self._send(503, b'{"error":"server not configured"}')
-        if route == "download":
-            return self._download(method)
+        if route in ("download", "short"):
+            return self._download(method, key if route == "short" else None)
+        if route == "upload":
+            return upload_http.handle(self, method)
         if not auth.matches(key):
             return self._deny()
         if method == "POST":
@@ -200,17 +237,20 @@ class McpHandler(BaseHTTPRequestHandler):
     def _home(self, method: str) -> None:
         if method != "GET":
             return self._send(405, b'{"error":"use GET"}')
-        why = auth.problem()
+        why = auth.problem() or download_link.ttl_problem()
         if why:
-            return self._send_text(503, f"HWPX 계획(안) MCP 서버: 설정이 필요합니다. {why} 모든 요청을 거부합니다.\n")
-        self._send_text(200, "HWPX 계획(안) MCP 서버가 켜져 있습니다. AI 앱에는 /mcp/<비밀 값> 주소를 붙이세요.\n")
+            return self._send_text(503, f"HWPX 문서 MCP 서버: 설정이 필요합니다. {why} 모든 요청을 거부합니다.\n")
+        self._send_text(200, "HWPX 문서 MCP 서버가 켜져 있습니다. AI 앱에는 /mcp/<비밀 값> 주소를 붙이세요.\n")
 
-    def _download(self, method: str) -> None:
-        """GET /download?d=<토큰>: 링크 속 입력으로 문서를 다시 만들어 파일로 준다(링크가 열쇠)."""
+    def _download(self, method: str, short_name: str | None = None) -> None:
+        """GET /download?d=<토큰> 또는 /d/<이름>: 링크 속 입력으로 문서를 다시 만들어 파일로 준다(링크가 열쇠)."""
         if method != "GET":
             return self._send(405, b'{"error":"use GET"}')
-        token = parse_qs(urlsplit(self.path).query).get("d", [""])[0]
-        claims = download_link.read_token(token)
+        if short_name is not None:
+            claims = download_link.read_short(short_name)
+        else:
+            token = parse_qs(urlsplit(self.path).query).get("d", [""])[0]
+            claims = download_link.read_token(token)
         if claims is None:
             return self._send_text(404, "링크가 만료되었거나 올바르지 않습니다. AI에게 문서를 다시 만들어 달라고 해 주세요.")
         try:
@@ -247,6 +287,7 @@ class McpHandler(BaseHTTPRequestHandler):
             self.rfile.readline(3)   # 청크 끝의 CRLF
 
     def _handle_rpc(self) -> None:
+        self._body_read = True          # 본문은 여기서 읽는다(_send가 따로 읽어 버리지 않게)
         length_raw = self.headers.get("Content-Length")
         if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
             try:

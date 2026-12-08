@@ -1,14 +1,15 @@
-"""도구에 HWPX 파일을 넣는 세 길과 그 안전 검사. 파일은 어디에도 저장하지 않는다(요청마다 임시 폴더).
+"""도구에 HWPX 파일을 넣는 네 길과 그 안전 검사(요청마다 임시 폴더).
 
-넣는 길(도구 입력 칸, 셋 중 하나만)
+넣는 길(도구 입력 칸, 넷 중 하나만)
   <이름>_base64  파일 전체를 base64로(3MB까지).
-  <이름>_link    이 서버가 준 내려받기 링크(또는 그 d= 토큰). 서명이 맞아야 하고(다른 서버·위조 링크는 거절),
+  <이름>_link    이 서버가 준 내려받기 링크(긴 링크·그 d= 토큰·짧은 링크 /d/<이름>). 서명이 맞아야 하고(다른 서버·위조 링크는 거절),
                  링크 속 '만드는 법'(계획(안) 입력, 로컬 파일 경로+해시, 고치기 목록)으로 문서를 다시 만든다.
   <이름>_path    로컬 실행 때만: run_local.py --files-dir로 정한 폴더(환경 변수 HWPX_FILES_DIR) 안의 파일.
                  '..'·폴더 밖·링크(바로 가기·junction)·':'(대체 스트림)·파일 아닌 것은 거절한다. 폴더가 없으면 이 길은 꺼져 있다.
+  <이름>_file_id 올리기 링크로 받은 파일의 번호(선택 보관소에 암호문으로만 남는다).
 들어온 파일은 모두 check_zip_safety(zip 경로·개수·크기·압축률·헤더 위조, XML 인코딩·DTD/ENTITY)를 통과해야 한다.
 
-검증: tests/test_inputs.py
+검증: py -3 tests/test_inputs.py; py -3 tests/test_upload.py
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import base64
 import binascii
 import hashlib
 import os
+import re
 import struct
 import zipfile
 import zlib
@@ -38,7 +40,8 @@ XML_SUFFIXES = (".xml", ".hpf", ".rdf")
 FILES_DIR_ENV = "HWPX_FILES_DIR"
 MAX_PATH_CHARS = 500
 MAX_LINK_CHARS = download_link.MAX_TOKEN_CHARS + 500
-WAYS = ("base64", "link", "path")
+WAYS = ("base64", "link", "file_id", "path")
+SHORT_PATH_RE = re.compile(r"^/d/([^/]+)/?$")
 
 
 class InputError(Exception):
@@ -152,8 +155,12 @@ def read_link(value: Any, field: str) -> dict[str, Any]:
     if not isinstance(value, str) or not value.strip() or len(value) > MAX_LINK_CHARS:
         raise InputError(f"{field}: 이 서버가 준 내려받기 링크가 필요합니다.")
     value = value.strip()
-    token = parse_qs(urlsplit(value).query).get("d", [""])[0] if "d=" in value else value
-    claims = download_link.read_token(token)
+    short = SHORT_PATH_RE.match(urlsplit(value).path)
+    if short:                                       # 짧은 링크 …/d/<이름>(보관소가 켜진 서버)
+        claims = download_link.read_short(short.group(1))
+    else:
+        token = parse_qs(urlsplit(value).query).get("d", [""])[0] if "d=" in value else value
+        claims = download_link.read_token(token)
     if claims is None:
         raise InputError(f"{field}: 링크가 만료되었거나 이 서버가 만든 링크가 아닙니다.")
     return claims
@@ -210,5 +217,5 @@ def read_local(rel: str, sha256: str | None, field: str) -> bytes:
 
 
 def given_ways(args: dict[str, Any], prefix: str) -> list[str]:
-    """입력 칸 중 값이 있는 길(base64·link·path)."""
+    """입력 칸 중 값이 있는 길(base64·link·file_id·path)."""
     return [way for way in WAYS if args.get(f"{prefix}_{way}") not in (None, "")]

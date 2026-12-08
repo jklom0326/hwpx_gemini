@@ -1,4 +1,7 @@
-"""MCP HTTP 흐름: initialize → tools/list → compose_hwpx → 내려받기 링크 → validate PASS(진짜 처리기, 로컬 포트)."""
+"""MCP HTTP 흐름: 도구 목록과 생성 → 내려받기 → validate PASS(로컬 포트).
+
+검증: py -3 tests/test_server.py
+"""
 
 from helpers import SECRET, check, compose, finish, local_path, request, rpc, section_xml, start_server
 
@@ -16,12 +19,12 @@ status, reply = rpc(port, "initialize", {"protocolVersion": "2025-06-18"})
 check("initialize", status == 200 and reply["result"]["serverInfo"]["name"] == "hwpx_gemini", str(reply))
 status, reply = rpc(port, "tools/list")
 names = [t["name"] for t in reply["result"]["tools"]]
-check("tools/list: the five tools", names == ["compose_hwpx", "read_hwpx", "slots_hwpx", "edit_hwpx", "check_hwpx"],
+check("tools/list: the seven tools", names == ["upload_link", "read_hwpx", "edit_hwpx", "create_hwpx", "compose_hwpx", "slots_hwpx", "check_hwpx"],
       str(names))
 status, reply = rpc(port, "ping")
 check("ping", status == 200 and reply["result"] == {})
-status, reply = rpc(port, "tools/call", {"name": "create_hwpx", "arguments": {}})
-check("unknown tool (old create_hwpx) → -32602", reply.get("error", {}).get("code") == -32602, str(reply))
+status, reply = rpc(port, "tools/call", {"name": "unknown_hwpx", "arguments": {}})
+check("unknown tool → -32602", reply.get("error", {}).get("code") == -32602, str(reply))
 
 err, res = compose(port, SCIENCE_FAIR)
 check("compose: ok", not err and res["download_url"].startswith(f"http://127.0.0.1:{port}/download?d="), str(res)[:300])

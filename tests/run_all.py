@@ -1,4 +1,4 @@
-"""tests/test_*.py를 차례로 돌린다. 하나라도 실패하면 종료 코드 1.
+"""tests/test_*.py(test_round2.py 포함)를 차례로 돌린다. 실패하면 종료 코드 1.
 
 사용(저장소 폴더에서): .venv\\Scripts\\python tests\\run_all.py   (macOS·리눅스: .venv/bin/python tests/run_all.py)
 """

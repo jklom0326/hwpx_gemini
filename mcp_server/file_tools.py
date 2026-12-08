@@ -7,14 +7,15 @@
               → validate·줄 배치 경고·page_guard(원본과 문단·표·글자 예산 비교)
   check_hwpx  검사(validate·줄 배치, 기준 파일이 있으면 page_guard, content_guard 금지·필수 낱말·자리표시,
               골라 쓰는 문서 문체 검사 gonmun_lint). 검사 보고는 checks.py
-파일 넣는 길은 inputs.py(base64·이 서버 링크·로컬 폴더 경로). 저장은 하지 않는다.
+파일 넣는 길은 inputs.py(base64·이 서버 링크·올린 파일 번호·로컬 폴더 경로).
+올린 파일과 그 고친 결과는 선택 보관소에 암호문으로만 남는다.
 
 링크 속 '만드는 법'(claims)
   {"p": 계획(안) 입력} 또는 {"f": 로컬 폴더 기준 경로, "h": sha256} 에 고치기 목록 "e": [{"s": 슬롯, "r": 치환, "o": 예산 초과 허용}]
   링크를 열면(render_download) 처음부터 다시 만들고 고치기를 차례로 다시 한다. base64로 받은 파일은
   서버에 남지 않아 다시 만들 수 없으므로 그 고친 결과는 링크 없이 hwpx_base64로만 준다.
 
-검증: tests/test_file_tools.py
+검증: py -3 tests/test_file_tools.py; py -3 tests/test_upload.py
 """
 
 from __future__ import annotations
@@ -29,8 +30,13 @@ from typing import Any, NamedTuple
 
 from lxml import etree
 
-from mcp_server import download_link, inputs, tools
+from mcp_server import blob_store, download_link, inputs, tools, upload_store
+from mcp_server.edit_safety import budget_replacements, unit_replacements, unit_warnings
 from mcp_server.checks import check_text, content_report, lint_report, page_guard_report, validate_report
+from mcp_server.edit_inputs import (
+    MAX_SLOT_VALUES, MAX_TEXT_VALUE_CHARS, MAX_TOTAL_INPUT_CHARS, SLOT_KEY_RE,
+    edit_request, not_found_note, resolve_replacements,
+)
 from mcp_server.tools import ToolError, Workdir, _call_script
 
 import analyze_template  # noqa: E402  (tools가 scripts/를 sys.path에 넣는다)
@@ -40,17 +46,15 @@ import fix_namespaces  # noqa: E402
 import hwpx_slots  # noqa: E402
 import text_extract  # noqa: E402
 
-MAX_SLOT_VALUES = 500
-MAX_TEXT_VALUE_CHARS = 5000
-MAX_TOTAL_INPUT_CHARS = 200_000       # 한 번 고치기의 slot_values + replacements 키·값 글자 합
 MAX_REPLACEMENT_GROWTH = 200_000      # 치환으로 늘어날 글자 수 추정 상한
 MAX_EDIT_CHAIN = 20                   # 링크 하나에 담는 고치기 횟수
 MAX_TEXT_OUT_CHARS = 300_000          # read_hwpx가 돌려줄 글 상한
 MAX_SLOTS_OUT = 3000
 HANGUL_RUN_LIMIT = 24                 # 원작 edit_hwpx 기본값: 띄어쓰기 없이 붙은 한글 글자 수 상한
-SLOT_KEY_RE = re.compile(r"^(p:\d{1,6}|cell:\d{1,4}:\d{1,4}:\d{1,4}(:0)?)$")
 FORMATS = ("plain", "markdown", "structure")
 SECTION_NAME_RE = re.compile(r"Contents/section\d+\.xml")
+BUDGET_ERROR = ("글자 예산(칸 크기)을 넘는 글이 있어 고치지 않았습니다. 더 짧은 글로 다시 부르세요. "
+                "allow_over_budget은 사용자가 길어도 된다고 할 때만 켭니다: ")
 
 
 class Source(NamedTuple):
@@ -61,44 +65,11 @@ class Source(NamedTuple):
 
 # ---------------------------------------------------------------- 입력
 
-def _text(value: Any, label: str, limit: int = MAX_TEXT_VALUE_CHARS) -> str:
-    if not isinstance(value, str):
-        raise ToolError(f"{label}: 문자열이어야 합니다.")
-    if len(value) > limit:
-        raise ToolError(f"{label}: 너무 깁니다({len(value)} > {limit}).")
-    return value
-
-
-def _str_map(values: Any, label: str) -> dict[str, str]:
-    if values is None:
-        return {}
-    if not isinstance(values, dict):
-        raise ToolError(f"{label}: 객체(JSON object)여야 합니다.")
-    if len(values) > MAX_SLOT_VALUES:
-        raise ToolError(f"{label}: 항목이 너무 많습니다({len(values)} > {MAX_SLOT_VALUES}).")
-    return {_text(k, f"{label} 키", 200): _text(v, f"{label}[{k}]") for k, v in values.items()}
-
-
-def edit_request(raw: dict[str, Any]) -> dict[str, Any]:
-    """고치기 한 번의 입력(도구 입력 또는 링크 속 {"s","r","o"}) → {"s","r","o"}로 검사·정리."""
-    slots = _str_map(raw.get("s"), "slot_values")
-    repl = _str_map(raw.get("r"), "replacements")
-    for key in slots:
-        if not SLOT_KEY_RE.match(key):
-            raise ToolError(f"슬롯 키 형식 오류: {key[:40]!r} (예: p:12, cell:0:2:1)")
-    if not slots and not repl:
-        raise ToolError("slot_values 또는 replacements 중 하나는 비어 있지 않아야 합니다.")
-    total = sum(len(k) + len(v) for k, v in slots.items()) + sum(len(k) + len(v) for k, v in repl.items())
-    if total > MAX_TOTAL_INPUT_CHARS:
-        raise ToolError(f"넣을 글 전체가 너무 깁니다({total} > {MAX_TOTAL_INPUT_CHARS}자).")
-    return {"s": slots, "r": repl, "o": bool(raw.get("o", False))}
-
-
 def load_source(wd: Workdir, args: dict[str, Any], prefix: str) -> Source:
-    """<prefix>_base64 · _link · _path 중 하나로 받은 파일을 임시 폴더에 두고 안전 검사한다."""
+    """네 입력 길 중 하나로 받은 파일을 임시 폴더에 두고 안전 검사한다."""
     ways = inputs.given_ways(args, prefix)
     if len(ways) != 1:
-        raise ToolError(f"{prefix}_base64 · {prefix}_link · {prefix}_path 중 하나만 넣으세요.")
+        raise ToolError(f"{prefix}_base64 · {prefix}_link · {prefix}_file_id · {prefix}_path 중 하나만 넣으세요.")
     field = f"{prefix}_{ways[0]}"
     value = args[field]
     target = wd.path / f"{prefix}.hwpx"
@@ -111,6 +82,16 @@ def load_source(wd: Workdir, args: dict[str, Any], prefix: str) -> Source:
             data = inputs.read_local(rel, None, field)
             target.write_bytes(data)
             claims, name = {"f": rel, "h": hashlib.sha256(data).hexdigest()}, Path(rel).name
+        elif ways[0] == "file_id":
+            if not upload_store.enabled():
+                raise ToolError("이 서버는 보관 칸이 꺼져 있어 올린 파일을 쓸 수 없습니다")
+            loaded = upload_store.load(value)
+            if loaded is None:
+                raise ToolError("파일을 찾을 수 없습니다(아직 안 올렸거나, 열리는 시간이 지났거나, 번호가 틀림). "
+                                "upload_link로 새 링크를 받아 다시 올려 주세요")
+            name, data = loaded
+            target.write_bytes(data)
+            claims = {"fid": value}
         else:
             claims = inputs.read_link(value, field)
             claims.pop("exp", None)
@@ -132,11 +113,10 @@ def _all_t_text(path: Path) -> str:
         return "".join("".join(t.itertext()) for n in names for t in etree.fromstring(zf.read(n)).iter(hp_t))
 
 
-def _check_replacement_growth(source: Path, replacements: dict[str, str]) -> None:
+def _check_replacement_growth(doc_text: str, replacements: dict[str, str]) -> None:
     """치환이 문서를 불리지 못하게 한다(원작 replace_text는 같은 치환을 두 번 적용한다)."""
     if not replacements:
         return
-    doc_text = _call_script(_all_t_text, source)
     growth = 0
     for old, new in replacements.items():
         if len("".join(old.split())) < 2:
@@ -148,25 +128,36 @@ def _check_replacement_growth(source: Path, replacements: dict[str, str]) -> Non
         raise ToolError(f"치환 결과가 너무 커집니다(약 {growth}자 늘어남 > {MAX_REPLACEMENT_GROWTH}).")
 
 
-def apply_edit(source: Path, output: Path, edit: dict[str, Any]) -> tuple[dict[str, int], list[str]]:
-    """원작 순서: edit_hwpx(슬롯·치환) → fix_namespaces → finalize(줄 배치 캐시 제거). (고친 수, 예산 초과 목록)."""
+def apply_edit(source: Path, output: Path, edit: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """실제 공백 키를 edit에 반영하고 원작 편집·정리 순서로 고친다. (고친 수·못 찾은 글, 예산 초과)."""
+    doc_text = _call_script(_all_t_text, source)
+    _check_replacement_growth(doc_text, edit["r"])
+    replacements, missing = resolve_replacements(doc_text, edit["r"])
+    edit["r"] = edit_request({**edit, "r": unit_replacements(doc_text, replacements)})["r"]
+    if not edit["s"] and not any(old in doc_text for old in edit["r"]):
+        raise ToolError("바뀐 글이 없습니다. " + not_found_note(missing))
     try:
         paragraphs, cells = edit_hwpx._targets_from_slots(edit["s"])
     except SystemExit as exc:
         raise ToolError(str(exc.code))
     except (ValueError, IndexError) as exc:
         raise ToolError(f"슬롯 키 형식 오류: {exc}")
-    _check_replacement_growth(source, edit["r"])
-    over = _call_script(edit_hwpx.preflight_text_budget, source, edit["r"], cells, paragraphs, HANGUL_RUN_LIMIT)
+    _check_replacement_growth(doc_text, edit["r"])
+    original_text = _call_script(text_extract.extract_plain, source, include_tables=True)
+    budget = budget_replacements(original_text, edit["r"])
+    over = _call_script(edit_hwpx.preflight_text_budget, source, budget, cells, paragraphs, HANGUL_RUN_LIMIT)
     if over and not edit["o"]:
-        raise ToolError("글자 예산(칸 크기)을 넘는 글이 있어 고치지 않았습니다. 글을 줄이거나 allow_over_budget을 "
-                        "true로 하세요(쪽이 밀릴 수 있음): " + "; ".join(over[:5])[:600])
+        raise ToolError(BUDGET_ERROR + "; ".join(over[:5])[:600])
     packed = output.with_name(output.stem + "-packed.hwpx")
     text_n, cell_n, para_n = _call_script(edit_hwpx._pack_from_original, source, packed, edit["r"], cells, paragraphs)
+    if not (text_n or cell_n or para_n):
+        raise ToolError("바뀐 글이 없습니다. " + not_found_note(missing))
     _call_script(fix_namespaces.fix_hwpx_namespaces, packed)
     removed = _call_script(finalize_hwpx.strip_linesegarray, packed, output)
     info = {"text_replacements": text_n, "cells_updated": cell_n, "paragraphs_updated": para_n,
-            "linesegarray_removed": removed}
+            "linesegarray_removed": removed, "not_found": missing,
+            "warnings": unit_warnings(original_text, _call_script(
+                text_extract.extract_plain, output, include_tables=True))}
     return info, over
 
 
@@ -181,10 +172,21 @@ def materialize(claims: dict[str, Any], out: Path) -> str:
     if not isinstance(edits, list) or len(edits) > MAX_EDIT_CHAIN or not all(isinstance(e, dict) for e in edits):
         raise ToolError("링크 내용이 올바르지 않습니다.")
     with Workdir() as wd:
-        if isinstance(claims.get("p"), dict) and claims["p"].get("kind") == "compose":
+        if isinstance(claims.get("p"), dict) and claims["p"].get("kind") in ("compose", "document"):
             params, _ = tools.compose_params(claims["p"])
             current, _ = tools.compose_document(wd, params)
             name = tools.download_filename(params)
+        elif "fid" in claims:
+            loaded = upload_store.load(claims["fid"])
+            if loaded is None:
+                raise ToolError("링크가 만료되었거나 올바르지 않습니다. upload_link로 새 링크를 받아 다시 올려 주세요.")
+            name, data = loaded
+            current = wd.path / "uploaded.hwpx"
+            current.write_bytes(data)
+            try:
+                inputs.check_zip_safety(current)
+            except inputs.InputError as exc:
+                raise ToolError(str(exc))
         elif isinstance(claims.get("f"), str) and isinstance(claims.get("h"), str):
             try:
                 data = inputs.read_local(claims["f"], claims["h"], "링크")
@@ -232,6 +234,8 @@ def tool_read_hwpx(args: dict[str, Any], ctx: dict[str, Any] | None = None) -> d
         else:
             text = _call_script(_structure, src.path)
     result: dict[str, Any] = {"format": fmt, "filename": src.filename, "text": text[:MAX_TEXT_OUT_CHARS]}
+    if src.claims is not None and "fid" in src.claims:
+        result["file_id"] = src.claims["fid"]
     if len(text) > MAX_TEXT_OUT_CHARS:
         result["truncated"] = f"글이 길어 앞 {MAX_TEXT_OUT_CHARS:,}자만 줍니다(전체 {len(text):,}자)."
     return result
@@ -274,6 +278,7 @@ def tool_slots_hwpx(args: dict[str, Any], ctx: dict[str, Any] | None = None) -> 
 
 def tool_edit_hwpx(args: dict[str, Any], ctx: dict[str, Any] | None = None) -> dict[str, Any]:
     edit = edit_request({"s": args.get("slot_values"), "r": args.get("replacements"),
+                         "changes": args.get("changes"), "slot_changes": args.get("slot_changes"),
                          "o": args.get("allow_over_budget", False)})
     base = (ctx or {}).get("base_url")
     with Workdir() as wd:
@@ -283,25 +288,44 @@ def tool_edit_hwpx(args: dict[str, Any], ctx: dict[str, Any] | None = None) -> d
         result: dict[str, Any] = {"edit": info, "validate": validate_report(out),
                                   "page_guard": page_guard_report(src.path, out), "filename": edited_name(src.filename)}
         notes = [f"예산 초과(허용함): {x}" for x in over[:10]]
-        token = None
-        if src.claims is not None and base:
-            chain = list(src.claims.get("e", [])) + [edit]
-            if len(chain) <= MAX_EDIT_CHAIN:
-                token = download_link.make_token({**src.claims, "e": chain})
-        want_b64 = bool(args.get("return_base64", False))
-        if token:
-            result["download_url"] = f"{base}/download?d={token}"
-        else:
-            want_b64 = True
-            notes.append("base64로 받은 파일(또는 링크에 담기에 너무 긴 고치기)은 서버에 남지 않아 링크로 다시 만들 수 "
-                         "없습니다. 결과를 hwpx_base64로 줍니다." if src.claims is None else
-                         f"고치기가 너무 많거나 길어 링크에 담지 못했습니다(한 링크에 {MAX_EDIT_CHAIN}번까지). "
-                         "결과를 hwpx_base64로 줍니다.")
-        if want_b64:
-            result["hwpx_base64"] = _encode(out)
-        if notes:
-            result["notes"] = notes
+        notes += info["warnings"]
+        if info["not_found"]:
+            notes.append(not_found_note(info["not_found"]))
+        _deliver_edit(src, out, edit, result, base, bool(args.get("return_base64", False)), notes)
         return result
+
+
+def _deliver_edit(src: Source, out: Path, edit: dict[str, Any], result: dict[str, Any],
+                  base: str | None, want_b64: bool, notes: list[str]) -> None:
+    """고친 파일의 보관·재생 링크 또는 base64를 결과에 붙인다."""
+    url = None
+    stored_id = None
+    if src.claims is not None and "fid" in src.claims and base:
+        try:
+            stored_id = upload_store.store(out.read_bytes(), result["filename"])
+            url = download_link.make_url(base, {"fid": stored_id})
+        except blob_store.BlobError:
+            pass
+    elif src.claims is not None and base:
+        chain = list(src.claims.get("e", [])) + [edit]
+        if len(chain) <= MAX_EDIT_CHAIN:
+            url = download_link.make_url(base, {**src.claims, "e": chain})
+    if url:
+        result["download_url"] = url
+        result["link_open_for"] = download_link.ttl_label()
+        if stored_id:
+            result["file_id"] = stored_id
+    else:
+        want_b64 = True
+        notes.append("고친 파일을 보관 칸에 맡기지 못해 결과를 hwpx_base64로 줍니다." if src.claims and "fid" in src.claims else
+                     "base64로 받은 파일(또는 링크에 담기에 너무 긴 고치기)은 서버에 남지 않아 링크로 다시 만들 수 "
+                     "없습니다. 결과를 hwpx_base64로 줍니다." if src.claims is None else
+                     f"고치기가 너무 많거나 길어 링크에 담지 못했습니다(한 링크에 {MAX_EDIT_CHAIN}번까지). "
+                     "결과를 hwpx_base64로 줍니다.")
+    if want_b64:
+        result["hwpx_base64"] = _encode(out)
+    if notes:
+        result["notes"] = notes
 
 
 def tool_check_hwpx(args: dict[str, Any], ctx: dict[str, Any] | None = None) -> dict[str, Any]:

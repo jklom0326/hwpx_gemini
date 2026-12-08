@@ -1,14 +1,15 @@
-"""MCP 도구 구현: compose_hwpx 하나(계획(안) 새로 만들기).
+"""MCP 새 문서 도구와 파일 올리기 링크: 계획서·일반 문서를 나누어 만든다.
 
 무엇을 하나
   - 입력(제목·블록)을 검사하고(compose.validate_params) 틀린 요일·날짜 표기를 바로잡는다(fixups).
   - compose가 짠 서식표·본문을 scripts/의 build_hwpx → fix_namespaces로 HWPX로 묶고 validate로 구조를 검사한다.
     검사를 못 통과하면 링크를 주지 않는다. 요청마다 새 임시 폴더에서 서버가 정한 이름의 파일만 쓴다.
-  - 결과는 내려받기 링크(download_link.py: 입력을 암호화해 링크에 넣음, 1일)와 빈칸·안내 목록이다.
+  - 결과는 내려받기 링크(download_link.py: 입력을 암호화해 링크에 넣음, 기본 1일·환경 변수로 바꿈)와
+    링크가 열리는 시간(link_open_for), 빈칸·안내 목록이다.
   - 링크를 열면 file_tools.render_download가 같은 입력으로 문서를 다시 만든다(입력도 처음처럼 다시 검사).
   - return_base64가 참이면 파일 자체도 hwpx_base64로 준다(바로 이어서 고치거나 검사할 때).
 
-검증: tests/test_compose.py
+검증: py -3 tests/test_compose.py; py -3 tests/test_create.py; py -3 tests/test_upload.py
 """
 
 from __future__ import annotations
@@ -112,7 +113,8 @@ def compose_document(wd: Workdir, params: dict[str, Any]) -> tuple[Path, dict[st
 
 def download_filename(params: dict[str, Any]) -> str:
     name = FILENAME_BAD_RE.sub(" ", (params.get("title") or "").split("\n")[0]).strip()[:60]
-    return f"{name or '계획(안)'}.hwpx"
+    default = "문서" if params.get("kind") == "document" else "계획(안)"
+    return f"{name or default}.hwpx"
 
 
 def document_text(path: Path) -> str:
@@ -168,7 +170,7 @@ def table_sum_notes(path: Path) -> list[str]:
 
 
 def _result(url: str, filename: str, blanks: list[str], notes: list[str]) -> dict[str, Any]:
-    result: dict[str, Any] = {"download_url": url, "filename": filename}
+    result: dict[str, Any] = {"download_url": url, "link_open_for": download_link.ttl_label(), "filename": filename}
     if blanks:
         result["blanks"] = blanks
     if len(notes) > MAX_NOTES:
@@ -180,6 +182,16 @@ def _result(url: str, filename: str, blanks: list[str], notes: list[str]) -> dic
 
 def tool_compose_hwpx(args: dict[str, Any], ctx: dict[str, Any] | None = None) -> dict[str, Any]:
     """계획(안) HWPX를 만들고 내려받기 링크를 준다. ctx: {"base_url": 이 서버 주소}."""
+    return _create_document({**args, "kind": "compose"}, ctx)
+
+
+def tool_create_hwpx(args: dict[str, Any], ctx: dict[str, Any] | None = None) -> dict[str, Any]:
+    """제목·본문·표로 된 일반 HWPX 문서를 만든다."""
+    return _create_document({**args, "kind": "document"}, ctx)
+
+
+def _create_document(args: dict[str, Any], ctx: dict[str, Any] | None) -> dict[str, Any]:
+    """두 새 문서 도구의 날짜 보정·검증·링크·빈칸 안내를 같이 처리한다."""
     base = (ctx or {}).get("base_url")
     if not base:
         raise ToolError("서버 주소를 알 수 없어 링크를 만들 수 없습니다.")
@@ -191,17 +203,43 @@ def tool_compose_hwpx(args: dict[str, Any], ctx: dict[str, Any] | None = None) -
         fixed.append(f"주말·공휴일에 걸린 날짜(확인 필요): {', '.join(off)}")
     want_b64 = bool(args.pop("return_base64", False)) if isinstance(args, dict) else False
     params, warnings = compose_params(args)
+    if params["kind"] == "document":
+        from mcp_server.document_style import add_footer
+        params, extra = compose_params(add_footer(params, fixed))
+        warnings += extra
     with Workdir() as wd:
         result_path, report = compose_document(wd, params)
-        token = download_link.make_token({"p": params})
-        if token is None:
+        url = download_link.make_url(base, {"p": params})
+        if url is None:
             raise ToolError("문서가 너무 길어 내려받기 링크에 담을 수 없습니다. 두 문서로 나누어 만드세요.")
         notes = fixed + warnings + report["warnings"] + table_sum_notes(result_path)
         blanks = fixups.find_blanks(document_text(result_path))
-        result = _result(f"{base}/download?d={token}", download_filename(params), blanks, notes)
+        result = _result(url, download_filename(params), blanks, notes)
         if want_b64:
             result["hwpx_base64"] = base64.b64encode(result_path.read_bytes()).decode("ascii")
         return result
 
 
-TOOL_FUNCS = {"compose_hwpx": tool_compose_hwpx}
+def tool_upload_link(args: dict[str, Any], ctx: dict[str, Any] | None = None) -> dict[str, Any]:
+    """파일 올리기 링크를 만들고 같은 양식으로 읽기·고치기 순서를 알려 준다."""
+    from mcp_server import upload_store
+    if not upload_store.enabled():
+        raise ToolError("이 서버는 보관 칸(Vercel Blob)이 꺼져 있어 파일을 받을 수 없습니다. "
+                        "사용자에게 그렇게 알리고, 받은 파일을 새로 만들어 대신하지 않는다.")
+    base = (ctx or {}).get("base_url")
+    if not base:
+        raise ToolError("서버 주소를 알 수 없어 링크를 만들 수 없습니다.")
+    try:
+        url, file_id = upload_store.make_upload_url(base)
+    except (upload_store.UploadError, ValueError, RuntimeError) as exc:
+        raise ToolError("올리기 링크를 만들 수 없습니다. 서버 설정을 확인해 주세요.") from exc
+    life = download_link.ttl_label()
+    return {"upload_url": url, "file_id": file_id, "link_open_for": life,
+            "say": "아래 링크를 열어 한글(HWPX) 파일을 올린 뒤 '올렸어'라고 말해 주세요. "
+                   f"(링크는 {life} 동안 열림)",
+            "next": "올렸다고 하면 read_hwpx(hwpx_file_id=file_id)로 읽고, 요청대로 "
+                    "edit_hwpx(hwpx_file_id=file_id, changes)로 양식 그대로 고친다. 새로 만들지 않는다."}
+
+
+TOOL_FUNCS = {"upload_link": tool_upload_link, "create_hwpx": tool_create_hwpx,
+              "compose_hwpx": tool_compose_hwpx}

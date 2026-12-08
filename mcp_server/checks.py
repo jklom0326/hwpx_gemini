@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from mcp_server.tools import ToolError, _call_script
+from mcp_server.edit_safety import date_budget_profile
 
 import content_guard  # noqa: E402  (tools가 scripts/를 sys.path에 넣는다)
 import finalize_hwpx  # noqa: E402
@@ -86,10 +87,11 @@ def page_guard_report(reference: Path, output: Path) -> dict[str, Any]:
             errors.append(f"{label} 불일치: ref={getattr(ref, attr)}, out={getattr(out, attr)}")
     if ref.table_shapes != out.table_shapes:
         errors.append("표 구조(rowCnt/colCnt/width/height/pageBreak) 불일치")
+    ref_budget = _call_script(page_guard.collect_text_budget_profile, reference)
+    out_budget = _call_script(page_guard.collect_text_budget_profile, output)
     errors.extend(_call_script(
         page_guard.compare_text_budget_profile,
-        _call_script(page_guard.collect_text_budget_profile, reference),
-        _call_script(page_guard.collect_text_budget_profile, output),
+        date_budget_profile(ref_budget, out_budget), out_budget,
         strict_paragraphs=False,
     ))
     return {"status": "PASS" if not errors else "FAIL", "errors": errors[:50]}

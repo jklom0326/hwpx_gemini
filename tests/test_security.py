@@ -1,4 +1,7 @@
-"""보안: 비밀 값 없음·틀림·맞음, 내려받기 링크 추측·위조·만료, 큰 요청·압축 폭탄·깊은 JSON, 로그에 남는 것."""
+"""보안: 비밀 값·링크·큰 입력·로그와 거부 응답의 연결 안정성을 검사한다.
+
+검증: py -3 tests/test_security.py
+"""
 
 from helpers import ROOT, SECRET, check, compose, finish, local_path, request, rpc, start_server
 
@@ -63,8 +66,25 @@ status, reply = rpc(port, "tools/list", path=f"/api/mcp?r=mcp")
 check("no secret via rewrite path → 404", status == 404)
 status, _, _ = request(port, "OPTIONS", "/mcp/wrong")
 check("OPTIONS with wrong secret → 404", status == 404)
+# 거부 응답 전에 본문을 읽어 버리는가: 본문을 남긴 채 닫으면 Windows가 연결을 끊어(RST) 응답을 잃는다
+padded = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "pad": "x" * 60000}).encode()
+lost = []
+for i in range(40):
+    try:
+        st, _, _ = request(port, "POST", "/mcp/wrong" if i % 2 else "/api/mcp?r=mcp&k=wrong", padded)
+        if st != 404:
+            lost.append(st)
+    except (ConnectionError, http.client.HTTPException) as exc:
+        lost.append(type(exc).__name__)
+check("wrong secret with a body: 40/40 answered 404 (no reset)", not lost, str(lost[:5]))
+conn = http.client.HTTPConnection("127.0.0.1", port, timeout=60)   # 같은 연결로 거부 두 번 → 둘 다 404
+for _ in range(2):
+    conn.request("POST", "/mcp/wrong", body=padded, headers={"Content-Length": str(len(padded))})
+    resp = conn.getresponse()
+    resp.read()
+    check("keep-alive: refused request does not spill into the next", resp.status == 404, str(resp.status))
 status, reply = rpc(port, "tools/list")
-check("right secret works", status == 200 and reply["result"]["tools"][0]["name"] == "compose_hwpx")
+check("right secret works", status == 200 and reply["result"]["tools"][0]["name"] == "upload_link")
 
 # 3. 내려받기 링크: 추측·위조·남의 서버·만료는 실패
 err, res = compose(port, SMALL)

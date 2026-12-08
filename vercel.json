@@ -8,7 +8,9 @@
   "rewrites": [
     { "source": "/", "destination": "/api/mcp?r=home" },
     { "source": "/mcp/:key", "destination": "/api/mcp?r=mcp&k=:key" },
-    { "source": "/download", "destination": "/api/mcp?r=download" }
+    { "source": "/download", "destination": "/api/mcp?r=download" },
+    { "source": "/upload", "destination": "/api/mcp?r=upload" },
+    { "source": "/d/:name", "destination": "/api/mcp?r=short&n=:name" }
   ],
   "headers": [
     { "source": "/(.*)", "headers": [ { "key": "X-Robots-Tag", "value": "noindex, nofollow" } ] }

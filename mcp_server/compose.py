@@ -1,4 +1,6 @@
-"""계획(안) 전용 모양 엔진: 구조(블록)로 받은 내용을 HWPX 본문(section0.xml)과 서식표(header.xml)로 짠다.
+"""계획(안)과 일반 문서 모양 엔진: 블록으로 HWPX 본문과 서식표를 만든다.
+
+검증: py -3 tests/test_compose.py; py -3 tests/test_create.py
 
 AI는 '무엇을 쓸지'만 블록으로 넘기고, 모양은 이 모듈이 정한다.
 사용: validate_params(args)로 입력을 정리한 뒤 build_section(params)로 XML을 만든다.
@@ -16,7 +18,7 @@ AI는 '무엇을 쓸지'만 블록으로 넘기고, 모양은 이 모듈이 정�
   {"type": "box", "text": "..."}                                   테두리 상자(핵심 안내·요약, 첫 줄 굵게)
   {"type": "pagebreak"}  {"type": "blank"}
 
-문서 꼴은 계획(안) 한 종류이며, 입력의 style 값과 관계없이 같은 모양으로 만든다.
+kind=document는 번호·상자 없는 일반 문서이며, 나머지는 기존 계획(안) 모양이다. style 값은 쓰지 않는다.
 """
 
 from __future__ import annotations
@@ -37,7 +39,7 @@ BASE_CONTENTS = ROOT / "templates" / "base" / "Contents"
 HP = "{%s}" % NS["hp"]
 PAGE_W = 59528
 
-BLOCK_TYPES = ("item", "text", "note", "table", "chapter", "section", "pagebreak", "blank", "box")
+BLOCK_TYPES = ("item", "text", "note", "table", "chapter", "section", "pagebreak", "blank", "box", "heading")
 MAX_BLOCKS = 400
 MAX_TEXT = 5000
 MAX_ROWS = 150
@@ -129,6 +131,8 @@ LOOKS = {
     # 계획안(개조식): Ⅰ 장 상자, 1. 절 제목, ○ - · 글머리, ※ 보충
     "plan": Look((20, 20, 15, 15), 10, 10, "휴먼명조", 14, "맑은 고딕", 12, "HY헤드라인M",
                  line=160, page_number=True, level_step_em=1.0, level_base_em=0.5, ratio=97, head_plus=1),
+    "document": Look((20, 20, 20, 20), 10, 10, "맑은 고딕", 11.5, "맑은 고딕", 11, "맑은 고딕",
+                     line=160, level_step_em=1.0),
 }
 
 
@@ -249,12 +253,17 @@ def _block(raw: Any, where: str, warnings: list[str]) -> dict[str, Any]:
     if kind not in BLOCK_TYPES:
         raise ComposeError(f"{where}.type: {', '.join(BLOCK_TYPES)} 중 하나여야 합니다(받은 값: {kind}).")
     b: dict[str, Any] = {"type": kind}
-    if kind in ("item", "text", "note", "chapter", "section", "box"):
+    if kind in ("item", "text", "note", "chapter", "section", "box", "heading"):
         text = raw.get("text")
         if text in (None, ""):
             # Gemini가 글을 type 이름 칸({"type":"note","note":"…"})이나 content에 넣기도 한다(실제 12-05)
             text = next((raw[k] for k in (kind, "content", "value", "body") if isinstance(raw.get(k), str) and raw[k].strip()), text)
         b["text"] = _str(text, f"{where}.text")
+    if kind == "heading":
+        level = raw.get("level", 1)
+        if isinstance(level, bool) or not isinstance(level, int) or level not in (1, 2):
+            raise ComposeError(f"{where}.level: 1 또는 2여야 합니다.")
+        b["level"] = level
     if kind in ("chapter", "section"):
         # 장 이름을 label(또는 title)에, 내용을 text에 넣어 보내기도 한다 → _unfold_headings가 나눈다
         name = raw.get("label") or raw.get("title")
@@ -389,6 +398,7 @@ def _unfold_headings(blocks: list[dict], attachments: list[dict], warnings: list
 def validate_params(args: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     """compose_hwpx 입력 → (정리된 값, 경고). 잘못되면 ComposeError."""
     warnings: list[str] = []
+    document = args.get("kind") == "document"
     blocks_raw = args.get("blocks")
     if isinstance(blocks_raw, str):
         import json
@@ -426,7 +436,16 @@ def validate_params(args: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
         })
     if total_blocks > MAX_BLOCKS:
         raise ComposeError(f"블록이 너무 많습니다({total_blocks} > {MAX_BLOCKS}).")
-    blocks, moved = _unfold_headings(blocks, attachments, warnings)
+    if document:
+        from mcp_server.document_style import normalize_blocks
+        blocks = normalize_blocks(blocks, warnings)
+        for attachment in attachments:
+            attachment["blocks"] = normalize_blocks(attachment["blocks"], warnings)
+        moved = []
+    else:
+        if any(b["type"] == "heading" for b in blocks + [b for a in attachments for b in a["blocks"]]):
+            raise ComposeError("heading은 일반 문서용 블록입니다. create_hwpx로 만드세요.")
+        blocks, moved = _unfold_headings(blocks, attachments, warnings)
     attachments += [{"name": n, "blocks": []} for n in moved]
     if not blocks:
         raise ComposeError("blocks: 본문이 비었습니다(붙임만 있음).")
@@ -451,8 +470,8 @@ def validate_params(args: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
         for a in attachments:
             a["name"] = END_MARK_RE.sub("", a["name"]).rstrip()
     params = {
-        "kind": "compose",
-        "title": _str(args.get("title"), "title", 200).strip(),
+        "kind": "document" if document else "compose",
+        "title": _str(args.get("title"), "title", 200, required=document).strip(),
         "org": _str(args.get("org"), "org", 100).strip(),
         "end_mark": end_mark,
         "blocks": blocks,
@@ -1200,6 +1219,9 @@ def _section_head(bd: Builder, section_no: int, title: str) -> None:
 
 
 def _render_blocks(bd: Builder, blocks: list[dict]) -> None:
+    if bd.look is LOOKS["document"]:
+        from mcp_server.document_style import render_blocks
+        return render_blocks(bd, blocks)
     look = bd.look
     # 이름표의 폭을 맞춘다('일    시:').
     label_w = _label_widths(blocks, look.body_font, 4.0)
@@ -1375,16 +1397,21 @@ def _title_pt(title: str, look: Look, base: float, least: float = 18) -> float:
 
 def build_section(params: dict[str, Any]) -> tuple[bytes, bytes, dict[str, Any]]:
     """(header.xml, section0.xml, 보고). params는 validate_params를 거친 값."""
-    look = LOOKS["plan"]
+    document = params.get("kind") == "document"
+    look = LOOKS["document" if document else "plan"]
     styles = StyleSheet(BASE_CONTENTS / "header.xml")
     styles.nonlatin_break = "KEEP_WORD"      # 글자 단위 줄 나눔
     bd = Builder(look, styles)
 
     # ---- 머리 ----
     if params["title"]:
-        pt = _title_pt(params["title"], look, 22)
-        bd.title_bar(params["title"], styles.char(look.title_font, pt, spacing=TITLE_SPACING), pt,
-                     top=TITLE_TOP_GAP)
+        if document:
+            from mcp_server.document_style import render_title
+            render_title(bd, params["title"])
+        else:
+            pt = _title_pt(params["title"], look, 22)
+            bd.title_bar(params["title"], styles.char(look.title_font, pt, spacing=TITLE_SPACING), pt,
+                         top=TITLE_TOP_GAP)
     if params["org"]:
         bd.paragraph([(params["org"], bd.ch())],
                      styles.para(align="RIGHT", line=look.line, next_=600))
