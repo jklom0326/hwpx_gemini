@@ -15,6 +15,7 @@
 - 예산: 라운드 ≤2 · 배포 ≤2 + 되돌리기 1 · Gemini 0 · Aside 0 · 유료 0 · astra ≤1 · 18:30까지.
 
 ## 총괄 메모
+- 2026-12-08 17:30 · 마감(close.py) 운영 연결 주소를 열쇠 없는 /mcp 하나로(HWPX_MCP_OPEN=1 켬), 옛 /mcp/<값> 404, 비밀 값은 링크 서명 전용으로 새 값 교체 · 검사 run_all 2회 ALL PASSED · test_open_address 70 통과 · 배포 확인 33/33 · 배포 뒤 5분 5xx 0 · public_check 0 · 총괄 재확인 / 200, /mcp tools/list 200 · 커밋 d833ba7·b8e6033 · 개입 1분 · 다시 시킨 0 · 라운드 1/2
 
 ## 라운드
 - R1 구현(Codex workspace-write, 17:14~17:19): `auth.open_address()`(HWPX_MCP_OPEN 빈 값·0 → 닫힘, 1 → 열림, 그 밖 → 모든 요청 503), `protocol`: `/mcp`·`/mcp/`·`/api/mcp?r=mcp` → 열쇠 없는 mcp, 열린 모드면 열쇠 있는 경로 404, 첫 화면 안내 글, `vercel.json` `/mcp` 다시 쓰기, `run_local`·`try_plan`·`try_edit`·`pc_acceptance` 두 주소 꼴, README 두 모드·위험, 새 시험 `tests/test_open_address.py` 70개. 부서장 diff 전수 확인.
