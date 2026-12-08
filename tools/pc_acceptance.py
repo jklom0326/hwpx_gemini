@@ -5,6 +5,7 @@
       --expect .tmp/acceptance/expect --out .tmp/acceptance/1
 검증: 위 명령 → 종료 0·summary.txt PASS; py -3 tests/run_all.py → ALL PASSED.
 새 의존성·외부 통신 없이 실행하며 비밀 값·링크·파일 번호는 기록하지 않는다.
+HWPX_MCP_OPEN=1이면 /mcp, 기본 모드면 /mcp/<비밀 값>으로 요청한다.
 """
 
 from __future__ import annotations
@@ -123,7 +124,8 @@ class Client:
         message = {"jsonrpc": "2.0", "id": len(self.steps), "method": "tools/call",
                    "params": {"name": name, "arguments": arguments}}
         try:
-            status, data = self.request("POST", self.base + "/mcp/" + os.environ[auth.ENV_NAME],
+            path = "/mcp" if auth.open_address() else "/mcp/" + os.environ[auth.ENV_NAME]
+            status, data = self.request("POST", self.base + path,
                                         json.dumps(message).encode("utf-8"), {"Content-Type": "application/json"})
             step["http_status"] = status
             if status != 200:

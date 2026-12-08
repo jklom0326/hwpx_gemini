@@ -1,4 +1,4 @@
-"""Vercel 파이썬 함수 입구. vercel.json이 /mcp/<비밀 값>·/download·/ 를 /api/mcp?r=<이름> 으로 넘긴다.
+"""Vercel 파이썬 함수 입구. vercel.json이 /mcp·/mcp/<비밀 값>·/download·/ 를 /api/mcp?r=<이름> 으로 넘긴다.
 
 처리는 mcp_server/protocol.py의 McpHandler가 한다(로컬 run_local.py·tests/와 같은 코드). 검증: tests/run_all.py
 """

@@ -4,9 +4,11 @@
   비밀 값 만들기:  python run_local.py --new-secret
   서버 띄우기:     (환경 변수 HWPX_MCP_SECRET에 비밀 값을 넣고) python run_local.py [--port 8000] [--files-dir <폴더>]
   --files-dir를 주면 그 폴더 안 HWPX만 도구가 hwpx_path로 읽을 수 있다(읽기만, 폴더 밖·'..'·링크는 거절).
-  비밀 값이 없거나 짧으면 뜨지 않고 끝난다(종료 코드 2). 기본으로 이 컴퓨터(127.0.0.1)에서만 받는다.
+  기본 주소는 /mcp/<비밀 값>, HWPX_MCP_OPEN=1이면 /mcp만 쓴다(주소를 알면 누구나 쓸 수 있음).
+  두 모드 모두 비밀 값이 없거나 짧으면, 또는 HWPX_MCP_OPEN 값이 틀리면 뜨지 않고 끝난다(종료 코드 2).
+  기본으로 이 컴퓨터(127.0.0.1)에서만 받는다.
 
-검증: tests/test_security.py(비밀 값 없이 시작 거부)
+검증: py -3 tests/test_security.py; py -3 tests/test_open_address.py
 """
 
 from __future__ import annotations
@@ -49,6 +51,11 @@ def main() -> int:
         print(f"시작하지 않습니다: {why}", file=sys.stderr)
         print("README의 '비밀 값 만들기'를 따라 HWPX_MCP_SECRET을 넣은 뒤 다시 실행하세요.", file=sys.stderr)
         return 2
+    why = auth.open_problem()
+    if why:
+        print(f"시작하지 않습니다: {why}", file=sys.stderr)
+        print("HWPX_MCP_OPEN을 1 또는 0으로 고친 뒤 다시 실행하세요.", file=sys.stderr)
+        return 2
     if opts.files_dir:
         if not Path(opts.files_dir).is_dir():
             print(f"시작하지 않습니다: --files-dir 폴더가 없습니다: {opts.files_dir}", file=sys.stderr)
@@ -57,7 +64,8 @@ def main() -> int:
         print(f"읽을 수 있는 폴더: {os.environ[inputs.FILES_DIR_ENV]}", flush=True)
     server = ThreadingHTTPServer((opts.host, opts.port), McpHandler)
     shown = "127.0.0.1" if opts.host in ("0.0.0.0", "") else opts.host
-    print(f"켜졌습니다. AI 앱에 붙일 주소: http://{shown}:{server.server_address[1]}/mcp/{auth.secret()}", flush=True)
+    path = "/mcp" if auth.open_address() else f"/mcp/{auth.secret()}"
+    print(f"켜졌습니다. AI 앱에 붙일 주소: http://{shown}:{server.server_address[1]}{path}", flush=True)
     print("끄려면 Ctrl+C", flush=True)
     try:
         server.serve_forever()

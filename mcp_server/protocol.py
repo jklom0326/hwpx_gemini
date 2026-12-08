@@ -1,19 +1,21 @@
 """MCP Streamable HTTP(상태 없음, JSON 응답) 처리기. 표준 라이브러리만 쓴다.
 
 경로
-  POST /mcp/<비밀 값>     JSON-RPC(initialize·ping·tools/list·tools/call). 도구로 들어오는 길은 이것 하나뿐이다.
-                          비밀 값이 틀리면 404(있다는 것도 숨김). GET(SSE)·DELETE는 405.
+  POST /mcp/<비밀 값>     기본 열쇠 주소. 비밀 값이 틀리거나 열린 모드이면 404(있다는 것도 숨김).
+  POST /mcp 또는 /mcp/    HWPX_MCP_OPEN=1인 열린 모드에서만 허용. 기본 모드에서는 404.
+                          두 모드 모두 JSON-RPC(initialize·ping·tools/list·tools/call). GET(SSE)·DELETE는 405.
   GET  /download?d=<토큰>  내려받기 링크(download_link.py). 토큰이 곧 열쇠(암호화·서명, 기본 1일·HWPX_LINK_TTL_MINUTES로 바꿈). 문서는 file_tools.render_download가 다시 만든다.
   GET  /d/<이름>          짧은 내려받기 링크(보관소가 켜진 서버만). 이름으로 보관소에서 토큰을 꺼내 위와 똑같이 검사·처리한다.
   GET/POST /upload?u=…   선택 보관소가 켜진 서버에서 한글 파일 올리기(upload_http.py).
   GET  /                  서버가 켜졌는지와 설정이 맞는지만 알려 준다(비밀 값은 알려 주지 않는다).
   그 밖은 404.
-  HWPX_MCP_SECRET이 없거나 짧으면, 또는 HWPX_LINK_TTL_MINUTES가 틀리면 / 를 빼고 모든 요청을 503으로 거부한다
-  (auth.py, download_link.ttl_problem). / 는 무엇이 틀렸는지 알려 준다.
-  Vercel은 vercel.json rewrite로 /api/mcp?r=<이름>&k=<비밀 값>(짧은 링크는 &n=<이름>)을 주고, 로컬(serve.py)은 원래 경로가 온다. 둘 다 받는다.
+  HWPX_MCP_SECRET이 없거나 짧으면, 또는 HWPX_LINK_TTL_MINUTES가 틀리면 알려진 경로를 503으로 거부한다.
+  HWPX_MCP_OPEN이 틀리면 모든 경로를 503으로 거부한다. / 는 무엇이 틀렸는지 알려 준다(auth.py, download_link.ttl_problem).
+  Vercel은 vercel.json rewrite로 /api/mcp?r=<이름>(열쇠 주소는 &k=<비밀 값>, 짧은 링크는 &n=<이름>)을 주고,
+  로컬(run_local.py)은 원래 경로가 온다. 둘 다 받는다.
   로그에는 도구 이름·걸린 시간·성공 여부만 남긴다(요청 경로에는 비밀 값과 링크 토큰이 있어 남기지 않는다).
 
-검증: py -3 tests/test_server.py; py -3 tests/test_security.py; py -3 tests/test_upload.py
+검증: py -3 tests/test_server.py; py -3 tests/test_security.py; py -3 tests/test_upload.py; py -3 tests/test_open_address.py
 """
 
 from __future__ import annotations
@@ -118,11 +120,13 @@ def handle_message(msg: Any, ctx: dict[str, Any]) -> dict[str, Any] | None:
 # ---------------------------------------------------------------- HTTP
 
 def resolve_route(raw_path: str) -> tuple[str, str | None]:
-    """요청이 갈 곳(ROUTES 중 하나 또는 'none')과 주소 속 값(mcp는 비밀 값, short는 짧은 링크 이름)."""
+    """요청이 갈 곳과 주소 속 값(mcp는 비밀 값 또는 None, short는 짧은 링크 이름)."""
     parts = urlsplit(raw_path)
     path = parts.path
     if path == "/":
         return "home", None
+    if path in ("/mcp", "/mcp/"):
+        return "mcp", None
     m = MCP_PATH_RE.match(path)
     if m:
         return "mcp", m.group(1)
@@ -211,17 +215,19 @@ class McpHandler(BaseHTTPRequestHandler):
         xml_safety.use_safe_parser()                  # 이 요청 스레드의 lxml 기본 파서: DTD·엔티티·네트워크 끔
         self._body_read = False                       # 같은 연결의 다음 요청마다 새로
         route, key = resolve_route(self.path)
-        if route == "none":
+        open_mode = auth.open_address()
+        if route == "none" and open_mode is not None:  # 열린 주소 설정 오류는 알 수 없는 경로도 503
             return self._deny()
         if route == "home":
             return self._home(method)
-        if auth.secret() is None or download_link.ttl_minutes() is None:   # 설정이 틀리면 열린 채로 일하지 않는다
+        if auth.secret() is None or open_mode is None or download_link.ttl_minutes() is None:
             return self._send(503, b'{"error":"server not configured"}')
         if route in ("download", "short"):
             return self._download(method, key if route == "short" else None)
         if route == "upload":
             return upload_http.handle(self, method)
-        if not auth.matches(key):
+        allowed = key is None if open_mode else auth.matches(key)
+        if not allowed:
             return self._deny()
         if method == "POST":
             return self._handle_rpc()
@@ -237,10 +243,11 @@ class McpHandler(BaseHTTPRequestHandler):
     def _home(self, method: str) -> None:
         if method != "GET":
             return self._send(405, b'{"error":"use GET"}')
-        why = auth.problem() or download_link.ttl_problem()
+        why = auth.problem() or auth.open_problem() or download_link.ttl_problem()
         if why:
             return self._send_text(503, f"HWPX 문서 MCP 서버: 설정이 필요합니다. {why} 모든 요청을 거부합니다.\n")
-        self._send_text(200, "HWPX 문서 MCP 서버가 켜져 있습니다. AI 앱에는 /mcp/<비밀 값> 주소를 붙이세요.\n")
+        path = "/mcp" if auth.open_address() else "/mcp/<비밀 값>"
+        self._send_text(200, f"HWPX 문서 MCP 서버가 켜져 있습니다. AI 앱에는 {path} 주소를 붙이세요.\n")
 
     def _download(self, method: str, short_name: str | None = None) -> None:
         """GET /download?d=<토큰> 또는 /d/<이름>: 링크 속 입력으로 문서를 다시 만들어 파일로 준다(링크가 열쇠)."""

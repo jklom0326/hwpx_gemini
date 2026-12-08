@@ -2,6 +2,7 @@
 
 사용(저장소 폴더에서, 서버를 켜 둔 채 다른 창에서)
   python tools/try_plan.py <AI 앱에 붙일 주소>      예) python tools/try_plan.py http://127.0.0.1:8000/mcp/<비밀 값>
+  열린 모드(HWPX_MCP_OPEN=1): python tools/try_plan.py http://127.0.0.1:8000/mcp
   결과: 현재 폴더에 '한빛중 과학 탐구 발표대회 운영 계획(안).hwpx'를 쓰고 'validate PASS'를 보이면 종료 코드 0.
 표준 라이브러리 + lxml(검사)만 쓴다. 검증: docs/fresh_clone_check.md
 """
@@ -55,8 +56,9 @@ def post(url: str, method: str, params: dict) -> dict:
 def main() -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
-    if len(sys.argv) != 2 or "/mcp/" not in sys.argv[1]:
-        print("사용: python tools/try_plan.py <서버 주소>/mcp/<비밀 값>")
+    path = urllib.parse.urlsplit(sys.argv[1]).path if len(sys.argv) > 1 else ""
+    if len(sys.argv) != 2 or not (path.endswith("/mcp") or "/mcp/" in path):
+        print("사용: python tools/try_plan.py <서버 주소>/mcp/<비밀 값> 또는 <서버 주소>/mcp")
         return 2
     url = sys.argv[1]
     try:
@@ -65,7 +67,7 @@ def main() -> int:
         print("1. 연결:", info["result"]["serverInfo"]["name"])
         reply = post(url, "tools/call", {"name": "compose_hwpx", "arguments": EXAMPLE})
     except urllib.error.HTTPError as exc:
-        print(f"서버가 거절했습니다(HTTP {exc.code}). 주소의 비밀 값이 맞는지 보세요.")
+        print(f"서버가 거절했습니다(HTTP {exc.code}). 서버 모드에 맞는 연결 주소인지 보세요.")
         return 1
     except urllib.error.URLError as exc:
         print(f"서버에 닿지 않습니다({exc.reason}). 서버를 켰는지, 주소가 맞는지 보세요.")
